@@ -1,0 +1,80 @@
+{
+  "info": "random forest 15 trees depth 8 leaf 20, 6648 windows, 3 files, trained 2026-11-28 22:37, leave-one-file-out acc 0.905",
+  "features_used": "jerk_mg,move_count,gyro_dps,moves_1min,moves_5min",
+  "files": [
+    "night_20261123_2214.csv",
+    "night_20261126_0121.csv",
+    "night_20261126_2342.csv"
+  ],
+  "accuracy_lono": 0.904783393501805,
+  "accuracy_lono_smoothed": 0.9095968712394705,
+  "group": "file",
+  "confusion": [
+    [
+      5883,
+      597,
+      0
+    ],
+    [
+      36,
+      132,
+      0
+    ],
+    [
+      0,
+      0,
+      0
+    ]
+  ],
+  "report": {
+    "ASLEEP": {
+      "precision": 0.9939178915357324,
+      "recall": 0.9078703703703703,
+      "f1-score": 0.9489474957657875,
+      "support": 6480.0
+    },
+    "AWAKE_IN_BED": {
+      "precision": 0.18106995884773663,
+      "recall": 0.7857142857142857,
+      "f1-score": 0.29431438127090304,
+      "support": 168.0
+    },
+    "UP": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1-score": 0.0,
+      "support": 0.0
+    },
+    "accuracy": 0.904783393501805,
+    "macro avg": {
+      "precision": 0.39166261679448966,
+      "recall": 0.5645282186948853,
+      "f1-score": 0.41442062567889687,
+      "support": 6648.0
+    },
+    "weighted avg": {
+      "precision": 0.9733766080382017,
+      "recall": 0.904783393501805,
+      "f1-score": 0.932404420670249,
+      "support": 6648.0
+    }
+  },
+  "per_night": {
+    "night_20261123_2214.csv": 0.8498153467377924,
+    "night_20261126_0121.csv": 0.9082051282051282,
+    "night_20261126_2342.csv": 0.961079168509509
+  },
+  "importance": {
+    "moves_5min": 0.6988349325433668,
+    "gyro_dps": 0.1392313719024112,
+    "moves_1min": 0.12009405653719744,
+    "move_count": 0.02690865314095013,
+    "jerk_mg": 0.014930985876074488,
+    "min_since_move": 0.0,
+    "tof_valid_frac": 0.0,
+    "tof_mm": 0.0,
+    "tof_std_mm": 0.0,
+    "lux_log": 0.0,
+    "wake_rel_min": 0.0
+  }
+}

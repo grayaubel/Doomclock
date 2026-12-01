@@ -10,6 +10,12 @@
 #define MQTT_TOKEN          "netpie-token"
 #define MQTT_SECRET         "netpie-secret"
 
+// Data-collection logger (env:logger): a NETPIE device of its own, NOT the gateway's key
+// (two boards on one key kick each other off). Leave out -> the logger records to flash only (and Discord).
+#define LOGGER_MQTT_CLIENT_ID "netpie-logger-client-id"
+#define LOGGER_MQTT_TOKEN     "netpie-logger-token"
+#define LOGGER_MQTT_SECRET    "netpie-logger-secret"
+
 #define DISCORD_WEBHOOK_URL "https://discord.com/api/webhooks/xxx/yyy"
 
 // Optional but needed for full E5 marks: root CA certificates (PEM) so the

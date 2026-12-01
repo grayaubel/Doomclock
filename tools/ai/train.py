@@ -80,7 +80,12 @@ def load_file(path):
 
 
 def load_all(paths):
-    df = pd.concat([load_file(p) for p in paths], ignore_index=True, sort=False)
+    frames = []
+    for p in paths:
+        f = load_file(p)
+        f["src"] = os.path.basename(p)                          # which file / session each window came from
+        frames.append(f)
+    df = pd.concat(frames, ignore_index=True, sort=False)
     df = df.dropna(subset=["t"]).sort_values("t").drop_duplicates(subset=["t"], keep="last")
     need = ["bed_jerk_mg", "bed_move_count", "bed_gyro_cdps", "bed_tof_valid", "bed_tof_n", "bed_tof_mm", "bed_tof_std_mm"]
     missing = [c for c in need if c not in df.columns]
@@ -134,6 +139,20 @@ def drop_boundaries(t, y):
     change = np.where((y[1:] != y[:-1]) & (y[1:] >= 0) & (y[:-1] >= 0))[0]
     for i in change:
         y[np.abs(t - t[i + 1]) < BOUNDARY_EXCLUDE_S] = -1
+    return y
+
+
+def relabel_session_start(df, y, awake_min, drop_min):
+    """The logger labels the first 30 min after the start press AWAKE_IN_BED and then switches to ASLEEP
+    by itself, so nobody actually confirmed when the sleeper fell asleep. Keep only the first `awake_min`
+    minutes of each file as awake, drop the uncertain stretch up to `drop_min`, keep the rest as recorded."""
+    y = y.copy()
+    t = df["t"].values
+    for src in df["src"].unique():
+        sel = (df["src"] == src).values
+        m = (t - t[sel].min()) / 60.0
+        y[sel & (m < awake_min)] = 1
+        y[sel & (m >= awake_min) & (m < drop_min)] = -1
     return y
 
 
@@ -195,10 +214,20 @@ def smooth3(pred):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("data", nargs="+")
-    ap.add_argument("--labels", help="CSV start,end,label from the paper log")
+    ap.add_argument("--labels", help="CSV start,end,label (paper log, or apple_sleep.py output)")
+    ap.add_argument("--labels-priority", choices=["records", "file"], default="records",
+                    help="records: labels in the data win, --labels only fills gaps (paper log); "
+                         "file: --labels wins except for UP from the button (Apple Watch reference)")
     ap.add_argument("--out", default=os.path.join(HERE, "..", "..", "src", "gateway", "ai_model.h"))
     ap.add_argument("--trees", type=int, default=15)
     ap.add_argument("--depth", type=int, default=6)
+    ap.add_argument("--leaf", type=int, default=5, help="min_samples_leaf")
+    ap.add_argument("--features", help="comma-separated subset of FEATURE_NAMES to use; the others are held at 0 "
+                    "during training, so no tree ever splits on them (firmware and features.py stay unchanged)")
+    ap.add_argument("--group", choices=["night", "file"], default="night",
+                    help="test unit for leave-one-out: calendar night, or input file (one session per file)")
+    ap.add_argument("--start-awake-min", type=float, help="relabel the first N min of every file as AWAKE_IN_BED")
+    ap.add_argument("--start-drop-min", type=float, help="...and drop the windows from N up to this minute")
     a = ap.parse_args()
 
     from sklearn.ensemble import RandomForestClassifier
@@ -211,17 +240,31 @@ def main():
     y = labels_from_records(df)
     if a.labels:
         y2 = labels_from_intervals(df, a.labels)
-        y = np.where(y >= 0, y, y2)
+        if a.labels_priority == "file":
+            y = np.where((y2 >= 0) & (y != 2), y2, y)
+        else:
+            y = np.where(y >= 0, y, y2)
+    if a.start_awake_min is not None:
+        y = relabel_session_start(df, y, a.start_awake_min, a.start_drop_min or a.start_awake_min)
     y = drop_boundaries(t, y)
+    if a.features:
+        use = [s.strip() for s in a.features.split(",")]
+        bad = [f for f in use if f not in FEATURE_NAMES]
+        if bad:
+            raise SystemExit(f"unknown features {bad}; choose from {FEATURE_NAMES}")
+        for i, name in enumerate(FEATURE_NAMES):
+            if name not in use:
+                X[:, i] = 0.0
+        print("features used:", use)
     keep = y >= 0
-    nights = np.array(night_id(t))
+    nights = np.array(night_id(t)) if a.group == "night" else df["src"].values
     print(f"{len(df)} windows loaded, {keep.sum()} labelled; per class:",
           {CLASSES[c]: int((y == c).sum()) for c in range(3)}, "nights:", sorted(str(n) for n in set(nights[keep])))
     if keep.sum() < 50:
         raise SystemExit("not enough labelled windows yet")
 
     Xk, yk, gk = X[keep], y[keep], nights[keep]
-    mk = lambda: RandomForestClassifier(n_estimators=a.trees, max_depth=a.depth, min_samples_leaf=5,
+    mk = lambda: RandomForestClassifier(n_estimators=a.trees, max_depth=a.depth, min_samples_leaf=a.leaf,
                                         class_weight="balanced", random_state=0)
 
     metrics = {}
@@ -233,10 +276,14 @@ def main():
         sm = np.concatenate([smooth3(pred[gk == g]) for g in sorted(set(gk), key=list(gk).index)])
         ys = np.concatenate([yk[gk == g] for g in sorted(set(gk), key=list(gk).index)])
         labels = list(range(3))
-        print("\nLeave-one-night-out (nights never seen in training):")
+        print(f"\nLeave-one-{a.group}-out ({a.group}s never seen in training):")
         print(classification_report(yk, pred, labels=labels, target_names=CLASSES, zero_division=0))
-        print("confusion (rows = true, cols = predicted):\n", confusion_matrix(yk, pred, labels=labels))
+        cm = confusion_matrix(yk, pred, labels=labels)
+        print("confusion (rows = true, cols = predicted):\n", cm)
         metrics = {"accuracy_lono": float((pred == yk).mean()), "accuracy_lono_smoothed": float((sm == ys).mean()),
+                   "group": a.group, "confusion": cm.tolist(),
+                   "report": classification_report(yk, pred, labels=labels, target_names=CLASSES, zero_division=0,
+                                                   output_dict=True),
                    "per_night": {str(g): float((pred[gk == g] == yk[gk == g]).mean()) for g in sorted(set(gk))}}
         print(f"accuracy {metrics['accuracy_lono']:.3f}, after 3-window smoothing {metrics['accuracy_lono_smoothed']:.3f}")
         print("per night:", {k: round(v, 3) for k, v in metrics["per_night"].items()})
@@ -244,14 +291,16 @@ def main():
         print("\nonly one night labelled: no honest test possible yet (need >= 2 nights)")
 
     model = mk().fit(Xk, yk)
-    imp = sorted(zip(FEATURE_NAMES, model.feature_importances_), key=lambda x: -x[1])
+    imp = sorted(zip(FEATURE_NAMES, map(float, model.feature_importances_)), key=lambda x: -x[1])
     print("\nfeature importance:", ", ".join(f"{n} {v:.2f}" for n, v in imp))
-    info = (f"random forest {a.trees} trees depth {a.depth}, {int(keep.sum())} windows, {len(set(gk))} nights, "
+    info = (f"random forest {a.trees} trees depth {a.depth} leaf {a.leaf}, {int(keep.sum())} windows, "
+            f"{len(set(gk))} {a.group}s, "
             f"trained {datetime.now(TZ).strftime('%Y-%m-%d %H:%M')}"
-            + (f", LONO acc {metrics['accuracy_lono']:.3f}" if metrics else ""))
+            + (f", leave-one-{a.group}-out acc {metrics['accuracy_lono']:.3f}" if metrics else ""))
     export_header(model, a.out, info)
     with open(os.path.join(HERE, "metrics.json"), "w") as f:
-        json.dump({"info": info, **metrics, "importance": dict(imp)}, f, indent=2)
+        json.dump({"info": info, "features_used": a.features or "all", "files": sorted(set(df["src"])), **metrics,
+                   "importance": dict(imp)}, f, indent=2)
     print(f"\nwrote {os.path.normpath(a.out)} — rebuild and upload the gateway")
 
 

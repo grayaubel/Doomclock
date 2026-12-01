@@ -52,7 +52,11 @@
 // ---------------- behaviour (agreed 14 Nov 2026) ----------------
 #define NAG_MARGIN_MIN     30        // nag starts at wake - (sleep goal + 30 min) if the tray is empty
 #define UP_REQUIRED_MIN    30        // cumulative "up" minutes before the box opens
-#define BACK_TO_BED_S      120       // asleep / lying in bed this long after getting up -> ring again
+#define AI_UP_TOF_VALID_MAX 0.3f    // ToF valid fraction below this = nobody in bed -> UP (ai.cpp)
+#define AI_BED_EMPTY_MM    1100.0f   // ToF farther than this = beyond the sleeper (wall/floor) -> UP; set it
+                                     // between "lying in bed" and "bed empty" readings (type t on the node)
+#define BACK_TO_BED_S      120       // AI says ASLEEP this long (in bed, after getting up) -> ring again
+#define IN_BED_AWAKE_MAX_S 600       // back in bed this long even if the AI says awake -> ring again
 #define ASLEEP_CONFIRM_WIN 3         // consecutive ASLEEP windows before LOCKED -> SLEEPING
 #define EARLY_UNLOCK_HOLD_MS 120000UL// hold KY-004 for 2 min = "just want my phone" unlock
 #define RING_ON_S          600       // ring 10 min ...

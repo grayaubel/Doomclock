@@ -28,12 +28,21 @@ static void placeholderPredict(const float* f, float prob[3]) {
   else prob[WC_AWAKE_IN_BED] = 1;
 }
 
+// The training data so far has no labelled UP windows (nobody pressed UP in the morning), so the model
+// only separates ASLEEP from AWAKE_IN_BED. Whether anyone is in bed at all comes from the ToF: almost no
+// valid readings, or a distance farther than the sleeper can be (AI_BED_EMPTY_MM in config.h).
+static bool bedLooksEmpty(const float* f) {
+  return f[6] < AI_UP_TOF_VALID_MAX || f[7] > AI_BED_EMPTY_MM;
+}
+
 void aiPushWindow(const BedPacket& p, time_t windowEnd, float lux, float wakeRelMin) {
   AifInput in = {(double)windowEnd, (float)p.jerk_mean_mg, (float)p.move_count, (float)p.gyro_mean_cdps,
                  (float)p.tof_valid, (float)p.tof_n, (float)p.tof_mean_mm, (float)p.tof_std_mm, lux, wakeRelMin};
   float f[AIF_N], prob[3];
   aif_step(&feat, &in, f);
-  if (AI_MODEL_TRAINED) forestPredict(f, prob); else placeholderPredict(f, prob);
+  if (!AI_MODEL_TRAINED) placeholderPredict(f, prob);
+  else if (bedLooksEmpty(f)) { prob[0] = prob[1] = 0; prob[WC_UP] = 1; }   // nobody in front of the ToF -> UP
+  else forestPredict(f, prob);                                             // someone in bed: AI decides asleep/awake
 
   int best = 0;
   for (int c = 1; c < 3; c++) if (prob[c] > prob[best]) best = c;

@@ -1,0 +1,1141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Doomclock Data Logger Manual</title>
+<!--
+  Source of docs/data_collection_manual.pdf. Re-render after editing:
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --no-pdf-header-footer \
+    --print-to-pdf=docs/data_collection_manual.pdf docs/manual_src/data_collection_manual.html
+  Every pin, constant and behaviour here comes from src/logger/ and include/doom_protocol.h.
+-->
+<style>
+  @page { size: A4; margin: 16mm 15mm 16mm 15mm; }
+  :root {
+    --ink: #1d2329; --muted: #5b6672; --line: #cfd6dd; --soft: #f3f5f7;
+    --accent: #c2410c; --sda: #1565c0; --scl: #2e7d32; --spi: #b45309; --pwr: #c62828; --gnd: #222;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { margin: 0; background: #fff; color: var(--ink);
+         font: 10pt/1.5 -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  h1 { font-size: 26pt; line-height: 1.15; margin: 0 0 6mm; letter-spacing: -0.02em; }
+  h2 { font-size: 15pt; margin: 0 0 3mm; padding-bottom: 1.5mm; border-bottom: 2px solid var(--ink);
+       break-after: avoid; }
+  h3 { font-size: 11.5pt; margin: 5mm 0 1.5mm; break-after: avoid; }
+  p { margin: 0 0 2.5mm; }
+  ul, ol { margin: 0 0 2.5mm; padding-left: 5mm; }
+  li { margin-bottom: 1mm; }
+  code, .mono { font-family: Menlo, "SF Mono", Consolas, monospace; font-size: 8.6pt; }
+  code { background: var(--soft); padding: 0 1mm; border-radius: 2px; }
+  pre { font-family: Menlo, "SF Mono", Consolas, monospace; font-size: 8.2pt; line-height: 1.45;
+        background: var(--soft); border: 1px solid var(--line); border-radius: 4px;
+        padding: 2.5mm 3mm; margin: 0 0 3mm; white-space: pre-wrap; break-inside: avoid; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 3.5mm; font-size: 9pt; break-inside: auto; }
+  th, td { text-align: left; vertical-align: top; padding: 1.3mm 2mm; border-bottom: 1px solid var(--line); }
+  th { background: var(--soft); font-weight: 600; border-bottom: 1.5px solid var(--ink); }
+  tr { break-inside: avoid; }
+  section { break-before: page; }
+  section.flow { break-before: auto; margin-top: 8mm; }
+  figure { margin: 2mm 0 4mm; break-inside: avoid; }
+  figure svg { width: 100%; height: auto; display: block; }
+  figcaption { font-size: 8.5pt; color: var(--muted); margin-top: 1.5mm; }
+  .note { border-left: 3px solid var(--accent); background: #fff6ef; padding: 2mm 3mm; margin: 0 0 3mm;
+          break-inside: avoid; }
+  .note b:first-child { color: var(--accent); }
+  .tip { border-left: 3px solid var(--sda); background: #eef4fb; padding: 2mm 3mm; margin: 0 0 3mm;
+         break-inside: avoid; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; }
+  .muted { color: var(--muted); }
+  .small { font-size: 8.5pt; }
+  .check li { list-style: none; position: relative; }
+  .check li::before { content: ""; position: absolute; left: -5mm; top: 1.2mm; width: 3mm; height: 3mm;
+                      border: 1.2px solid var(--ink); border-radius: 1px; }
+
+  /* cover */
+  .cover { height: 255mm; display: flex; flex-direction: column; justify-content: space-between; }
+  .cover .kicker { font-size: 10pt; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent);
+                   font-weight: 700; margin-bottom: 4mm; }
+  .cover .lead { font-size: 12pt; color: var(--muted); max-width: 150mm; }
+  .toc { list-style: none; padding: 0; margin: 0; font-size: 11pt; }
+  .toc li { display: flex; gap: 4mm; padding: 2mm 0; border-bottom: 1px solid var(--line); margin: 0; }
+  .toc .n { width: 8mm; font-weight: 700; color: var(--accent); }
+  .meta { font-size: 9pt; color: var(--muted); }
+
+  /* svg text */
+  svg text { font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; fill: var(--ink); }
+  svg .t { font-size: 11px; }
+  svg .ts { font-size: 9.5px; fill: var(--muted); }
+  svg .tb { font-size: 12px; font-weight: 700; }
+  svg .tm { font-family: Menlo, Consolas, monospace; font-size: 10px; }
+  svg .box { fill: #fff; stroke: var(--ink); stroke-width: 1.3; }
+  svg .mod { fill: #f7f9fb; stroke: var(--ink); stroke-width: 1.2; }
+  svg .sda { stroke: var(--sda); stroke-width: 2; fill: none; }
+  svg .scl { stroke: var(--scl); stroke-width: 2; fill: none; }
+  svg .spi { stroke: var(--spi); stroke-width: 2; fill: none; }
+  svg .pwr { stroke: var(--pwr); stroke-width: 2; fill: none; }
+  svg .gnd { stroke: var(--gnd); stroke-width: 2; fill: none; }
+  svg .gpio { stroke: #6a1b9a; stroke-width: 2; fill: none; }
+  svg .ln { stroke: var(--ink); stroke-width: 1.3; fill: none; }
+  svg .arrow { stroke: var(--ink); stroke-width: 1.4; fill: none; marker-end: url(#ah); }
+  svg .dash { stroke-dasharray: 5 4; }
+</style>
+</head>
+<body>
+
+<!-- ============================================================ COVER -->
+<div class="cover">
+  <div>
+    <div class="kicker">Doomclock · branch data_collection</div>
+    <h1>Data-Collection Logger<br>User &amp; Installation Manual</h1>
+    <p class="lead">A single ESP32 that records labelled sleep data for training the Doomclock AI:
+      bed movement (MPU6050), body distance (VL53L0X) and room light (BH1750), saved every 10 seconds to the
+      ESP32's own flash during the night (no SD card), streamed live to NETPIE, labelled with one bedside button,
+      and sent to Discord as one file per night once you are up. Nothing is stuck to the bed.</p>
+  </div>
+  <ol class="toc">
+    <li><span class="n">1</span>System overview and parts list</li>
+    <li><span class="n">2</span>Circuit and wiring</li>
+    <li><span class="n">3</span>Where to install everything</li>
+    <li><span class="n">4</span>Firmware setup and first boot</li>
+    <li><span class="n">5</span>Labelling: the button (short press / hold), probes and the alarm</li>
+    <li><span class="n">6</span>How the system works inside</li>
+    <li><span class="n">7</span>Data files and NETPIE messages</li>
+    <li><span class="n">8</span>Nightly routine and training the model</li>
+    <li><span class="n">9</span>Troubleshooting</li>
+  </ol>
+  <div class="meta">Firmware: <code>src/logger/</code>, PlatformIO env <code>logger</code> (default on this branch).<br>
+    Board: ESP32 DevKit V1 · Arduino core 2.0.17 (espressif32 6.9) · Time zone ICT (UTC+7).</div>
+</div>
+
+<!-- ============================================================ 1 OVERVIEW -->
+<section>
+  <h2>1 · System overview</h2>
+  <p>The logger is the data-collection version of Doomclock. The final product splits the work between a bed
+    sensor node and a clock (gateway) that talk over ESP-NOW. The logger does the same sensing on one board on a
+    breadboard, with no screen and no ESP-NOW. During a night it writes every 10-second window to a file in the
+    ESP32's own flash memory (LittleFS, no SD card needed), and publishes the same rows to NETPIE so you can watch
+    them live. When the night is over (you held the button for UP and stayed up for 30 minutes) it closes that
+    night's file, sends it to Discord in one message, and deletes it from flash to make room for the next night.
+    <b>Discord is where the nights end up.</b> The flash only holds them until they are sent.</p>
+  <p>The sensing maths is copied from the bed node (<code>src/node/</code>) and the rows use the gateway's
+    field names, so <code>tools/ai/train.py</code> reads the night files directly and the trained model matches
+    what the real system sees.</p>
+
+  <figure>
+    <svg viewBox="0 0 760 190" role="img" aria-label="System block diagram">
+      <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d2329"/></marker></defs>
+      <!-- bed -->
+      <rect x="10" y="20" width="150" height="110" rx="8" fill="#fff8f0" stroke="#c2410c" stroke-dasharray="5 4"/>
+      <text x="85" y="40" text-anchor="middle" class="tb">ON THE MATTRESS</text>
+      <rect x="25" y="52" width="120" height="30" rx="4" class="mod"/>
+      <text x="85" y="71" text-anchor="middle" class="t">MPU6050 · IMU</text>
+      <text x="85" y="102" text-anchor="middle" class="ts">under the fitted sheet,</text>
+      <text x="85" y="116" text-anchor="middle" class="ts">not taped</text>
+      <!-- box -->
+      <rect x="230" y="10" width="250" height="170" rx="8" fill="#f3f5f7" stroke="#1d2329"/>
+      <text x="355" y="30" text-anchor="middle" class="tb">BREADBOARD (bedside table)</text>
+      <rect x="300" y="42" width="110" height="40" rx="4" fill="#1d2329"/>
+      <text x="355" y="60" text-anchor="middle" class="t" style="fill:#fff;font-weight:700">ESP32</text>
+      <text x="355" y="74" text-anchor="middle" class="ts" style="fill:#cfd6dd">DevKit V1</text>
+      <text x="245" y="104" class="t">BH1750 light</text>
+      <text x="245" y="120" class="t">DS3231 clock</text>
+      <text x="245" y="136" class="t">VL53L0X (on books)</text>
+      <text x="370" y="104" class="t">Passive buzzer</text>
+      <text x="370" y="120" class="t">1 button (KY-004)</text>
+      <text x="370" y="136" class="t">On-board LED</text>
+      <text x="355" y="166" text-anchor="middle" class="ts">USB 5 V from a phone charger</text>
+      <!-- links -->
+      <path d="M160 75 H230" class="arrow"/>
+      <text x="195" y="68" text-anchor="middle" class="ts">jumpers</text>
+      <text x="195" y="92" text-anchor="middle" class="ts">≈30–50 cm</text>
+      <!-- outputs -->
+      <rect x="560" y="20" width="190" height="44" rx="6" class="box"/>
+      <text x="655" y="38" text-anchor="middle" class="tb">NETPIE</text>
+      <text x="655" y="54" text-anchor="middle" class="ts">live view (MQTT over TLS)</text>
+      <rect x="560" y="80" width="190" height="44" rx="6" class="box"/>
+      <text x="655" y="98" text-anchor="middle" class="tb">ESP32 flash (LittleFS)</text>
+      <text x="655" y="114" text-anchor="middle" class="ts">night_*.csv until sent · ev_*.csv</text>
+      <rect x="560" y="140" width="190" height="44" rx="6" class="box"/>
+      <text x="655" y="158" text-anchor="middle" class="tb">Discord</text>
+      <text x="655" y="174" text-anchor="middle" class="ts">one CSV file per night</text>
+      <path d="M480 42 H560" class="arrow"/><text x="520" y="36" text-anchor="middle" class="ts">Wi-Fi</text>
+      <path d="M480 102 H560" class="arrow"/>
+      <path d="M655 124 V140" class="arrow"/>
+    </svg>
+    <figcaption>Figure 1. The parts and where the data goes. Rows are saved in the ESP32's flash during the night;
+      NETPIE is for watching live; Discord gets each finished night as a file, which then goes into
+      <code>tools/ai/train.py</code>. When the network is down, rows are still saved to flash (room for about 3 nights).</figcaption>
+  </figure>
+
+  <h3>Parts list</h3>
+  <table>
+    <tr><th>Part</th><th>Role</th><th>Bus / pin</th><th>Notes</th></tr>
+    <tr><td>ESP32 DevKit V1 + breadboard</td><td>Controller, Wi-Fi</td><td>–</td><td>Sits on the bedside table</td></tr>
+    <tr><td>Phone charger + USB cable</td><td>Power all night</td><td>USB</td><td>5 V, 1 A or more (section 2)</td></tr>
+    <tr><td>MPU6050 (GY-521)</td><td>Bed movement: acceleration and rotation</td><td>Bed I²C, 0x68</td><td>0x69 also accepted (AD0 high). In a thin flat case (section 3)</td></tr>
+    <tr><td>VL53L0X</td><td>Distance from the bed side to the body</td><td>Bed I²C, 0x29</td><td>Long-range mode, about 25° cone. Stands on the table, not on the bed</td></tr>
+    <tr><td>BH1750 (GY-302)</td><td>Room light level (lux)</td><td>Box I²C, 0x23</td><td>ADDR pin low / open</td></tr>
+    <tr><td>DS3231 module</td><td>Keeps time without Wi-Fi</td><td>Box I²C, 0x68</td><td>Needs a CR2032 cell; module EEPROM shows at 0x57</td></tr>
+    <tr><td>Passive buzzer</td><td>Button feedback, probes, alarm</td><td>GPIO 13</td><td>Must be <i>passive</i> (tone is generated by the ESP32)</td></tr>
+    <tr><td>1 button module (KY-004)</td><td>All labels: short press / hold</td><td>GPIO 25</td><td>S, + and − pins. Either polarity works (detected at boot)</td></tr>
+    <tr><td>Jumper wires (M–F / F–F)</td><td>Bed bus to the MPU6050 and VL53L0X</td><td>–</td><td>Two 20 cm jumpers end to end reach the mattress</td></tr>
+  </table>
+</section>
+
+<!-- ============================================================ 2 CIRCUIT -->
+<section>
+  <h2>2 · Circuit and wiring</h2>
+  <p>All sensors run at 3.3 V. There are two separate I²C buses. The <b>box bus</b> (BH1750, DS3231) sits on the
+    breadboard and runs at 400 kHz. The <b>bed bus</b> (MPU6050, VL53L0X) runs out over jumper wires at 100 kHz.</p>
+
+  <figure>
+    <svg viewBox="0 0 760 560" role="img" aria-label="Full wiring diagram">
+      <defs><marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1d2329"/></marker></defs>
+      <!-- legend -->
+      <g class="t">
+        <line x1="20" y1="16" x2="44" y2="16" class="sda"/><text x="50" y="20">SDA</text>
+        <line x1="90" y1="16" x2="114" y2="16" class="scl"/><text x="120" y="20">SCL</text>
+        <line x1="160" y1="16" x2="184" y2="16" class="gpio"/><text x="190" y="20">GPIO</text>
+        <line x1="240" y1="16" x2="264" y2="16" class="pwr"/><text x="270" y="20">3V3</text>
+        <line x1="310" y1="16" x2="334" y2="16" class="gnd"/><text x="340" y="20">GND</text>
+        <text x="740" y="20" text-anchor="end" class="ts">Functional view: pins grouped by job, not in board order</text>
+      </g>
+
+      <!-- ESP32 -->
+      <rect x="300" y="40" width="170" height="500" rx="8" fill="#f3f5f7" stroke="#1d2329" stroke-width="1.5"/>
+      <text x="385" y="62" text-anchor="middle" class="tb">ESP32 DevKit V1</text>
+      <g class="tm">
+        <text x="306" y="114">GPIO21 SDA</text>
+        <text x="306" y="144">GPIO22 SCL</text>
+        <text x="306" y="334">GPIO32 BED SDA</text>
+        <text x="306" y="364">GPIO33 BED SCL</text>
+        <text x="306" y="494">3V3</text>
+        <text x="306" y="519">GND</text>
+        <text x="464" y="134" text-anchor="end">GPIO13</text>
+        <text x="464" y="244" text-anchor="end">GPIO25</text>
+        <text x="464" y="274" text-anchor="end">3V3</text>
+        <text x="464" y="304" text-anchor="end">GND</text>
+        <text x="464" y="404" text-anchor="end">GPIO2</text>
+      </g>
+
+      <!-- box bus modules -->
+      <text x="20" y="76" class="tb">Box I²C bus · 400 kHz</text>
+      <rect x="20" y="85" width="170" height="60" rx="4" class="mod"/>
+      <text x="28" y="103" class="tb">BH1750</text>
+      <text x="28" y="119" class="ts">light sensor · 0x23</text>
+      <text x="28" y="134" class="ts">VCC 3V3 · GND · ADDR→GND</text>
+      <text x="184" y="109" text-anchor="end" class="tm">SDA</text>
+      <text x="184" y="129" text-anchor="end" class="tm">SCL</text>
+      <rect x="20" y="165" width="170" height="60" rx="4" class="mod"/>
+      <text x="28" y="183" class="tb">DS3231</text>
+      <text x="28" y="199" class="ts">RTC · 0x68 (+EEPROM 0x57)</text>
+      <text x="28" y="214" class="ts">VCC 3V3 · GND · CR2032</text>
+      <text x="184" y="189" text-anchor="end" class="tm">SDA</text>
+      <text x="184" y="209" text-anchor="end" class="tm">SCL</text>
+      <!-- box bus lines -->
+      <path d="M190 105 H230 M190 185 H230 M230 105 V185 M230 110 H300" class="sda"/>
+      <path d="M190 125 H250 M190 205 H250 M250 125 V205 M250 140 H300" class="scl"/>
+      <g fill="#1565c0"><circle cx="230" cy="105" r="3"/><circle cx="230" cy="185" r="3"/><circle cx="230" cy="110" r="3"/></g>
+      <g fill="#2e7d32"><circle cx="250" cy="125" r="3"/><circle cx="250" cy="205" r="3"/><circle cx="250" cy="140" r="3"/></g>
+
+      <!-- bed bus -->
+      <rect x="10" y="250" width="205" height="215" rx="8" fill="#fff8f0" stroke="#c2410c" stroke-dasharray="5 4"/>
+      <text x="20" y="270" class="tb" style="fill:#c2410c">BED / BED SIDE</text>
+      <text x="20" y="285" class="ts">Bed I²C bus · 100 kHz</text>
+      <rect x="20" y="300" width="170" height="60" rx="4" class="mod"/>
+      <text x="28" y="318" class="tb">MPU6050</text>
+      <text x="28" y="334" class="ts">IMU · 0x68 · AD0→GND</text>
+      <text x="28" y="349" class="ts">VCC 3V3 · GND</text>
+      <text x="184" y="324" text-anchor="end" class="tm">SDA</text>
+      <text x="184" y="344" text-anchor="end" class="tm">SCL</text>
+      <rect x="20" y="390" width="170" height="60" rx="4" class="mod"/>
+      <text x="28" y="408" class="tb">VL53L0X</text>
+      <text x="28" y="424" class="ts">ToF distance · 0x29</text>
+      <text x="28" y="439" class="ts">VCC 3V3 · GND</text>
+      <text x="184" y="414" text-anchor="end" class="tm">SDA</text>
+      <text x="184" y="434" text-anchor="end" class="tm">SCL</text>
+      <path d="M190 320 H230 M190 410 H230 M230 320 V410 M230 330 H300" class="sda"/>
+      <path d="M190 340 H250 M190 430 H250 M250 340 V430 M250 360 H300" class="scl"/>
+      <g fill="#1565c0"><circle cx="230" cy="320" r="3"/><circle cx="230" cy="410" r="3"/><circle cx="230" cy="330" r="3"/></g>
+      <g fill="#2e7d32"><circle cx="250" cy="340" r="3"/><circle cx="250" cy="430" r="3"/><circle cx="250" cy="360" r="3"/></g>
+      <!-- cable break marks -->
+      <path d="M266 322 l8 16 M272 322 l8 16 M266 352 l8 16 M272 352 l8 16" class="ln"/>
+      <text x="273" y="310" text-anchor="middle" class="ts">jumpers</text>
+
+      <!-- power, left -->
+      <path d="M240 490 H300" class="pwr"/><path d="M240 515 H300" class="gnd"/>
+      <text x="234" y="494" text-anchor="end" class="ts">3V3 → VCC of all four I²C modules</text>
+      <text x="234" y="519" text-anchor="end" class="ts">GND → GND of every module</text>
+
+      <!-- buzzer -->
+      <text x="590" y="110" text-anchor="middle" class="ts">passive buzzer</text>
+      <path d="M470 130 H505 M535 130 H576 M604 130 H700" class="gpio"/>
+      <rect x="505" y="124" width="30" height="12" fill="#fff" stroke="#1d2329"/>
+      <text x="520" y="152" text-anchor="middle" class="ts">100 Ω opt.</text>
+      <circle cx="590" cy="130" r="14" fill="#fff" stroke="#1d2329" stroke-width="1.3"/>
+      <text x="590" y="134" text-anchor="middle" class="ts" style="fill:#1d2329">BZ</text>
+      <text x="572" y="124" class="ts">+</text>
+      <path d="M700 130 V160 M686 160 H714 M691 166 H709 M696 172 H704" class="gnd"/>
+      <circle cx="700" cy="130" r="3" fill="#222"/>
+      <text x="718" y="164" class="ts">GND</text>
+
+      <!-- KY-004 button module -->
+      <rect x="580" y="215" width="160" height="110" rx="4" class="mod"/>
+      <text x="660" y="236" text-anchor="middle" class="tb">KY-004 button</text>
+      <rect x="680" y="252" width="40" height="40" rx="3" fill="#fff" stroke="#1d2329"/>
+      <circle cx="700" cy="272" r="11" fill="#e3e7eb" stroke="#1d2329"/>
+      <g class="tm"><text x="588" y="244">S</text><text x="588" y="274">+</text><text x="588" y="304">−</text></g>
+      <text x="660" y="316" text-anchor="middle" class="ts">10 kΩ on the module</text>
+      <path d="M470 240 H580" class="gpio"/>
+      <path d="M470 270 H580" class="pwr"/>
+      <path d="M470 300 H580" class="gnd"/>
+      <text x="525" y="232" text-anchor="middle" class="ts">S → GPIO25</text>
+      <text x="525" y="262" text-anchor="middle" class="ts">+ → 3V3 (never 5 V)</text>
+      <text x="525" y="292" text-anchor="middle" class="ts">− → GND</text>
+      <text x="660" y="345" text-anchor="middle" class="ts">pressed = LOW or HIGH,</text>
+      <text x="660" y="358" text-anchor="middle" class="ts">detected at boot</text>
+
+      <!-- LED -->
+      <path d="M470 400 H520" class="gpio"/>
+      <text x="526" y="404" class="ts">on-board blue LED (already on the board)</text>
+      <text x="740" y="470" text-anchor="end" class="ts">GPIO 5, 18, 19, 23, 26, 27 are free (no SD card, one button)</text>
+    </svg>
+    <figcaption>Figure 2. Complete wiring. Every module's VCC (or +) goes to 3V3 and every GND (or −) to GND. Nothing
+      uses 5 V. Put a 100–330 Ω resistor in series with the buzzer. It is optional only for a piezo disc. A magnetic
+      (coil) buzzer must have it, or it draws too much current from the pin.</figcaption>
+  </figure>
+
+  <h3>Pin table</h3>
+  <table>
+    <tr><th>Function</th><th>ESP32 pin</th><th>Connects to</th><th>Firmware name (<code>config.h</code>)</th></tr>
+    <tr><td>Box I²C SDA / SCL</td><td>GPIO 21 / 22</td><td>BH1750, DS3231</td><td><code>PIN_SDA</code>, <code>PIN_SCL</code></td></tr>
+    <tr><td>Bed I²C SDA / SCL</td><td>GPIO 32 / 33</td><td>MPU6050, VL53L0X (via jumpers)</td><td><code>PIN_BED_SDA</code>, <code>PIN_BED_SCL</code></td></tr>
+    <tr><td>Buzzer</td><td>GPIO 13</td><td>Passive buzzer +, other leg to GND</td><td><code>PIN_BUZZER</code> (LEDC channel 6)</td></tr>
+    <tr><td>Button (KY-004)</td><td>GPIO 25</td><td>Module pin S. Pin + to 3V3, pin − to GND</td><td><code>PIN_BTN</code>, hold time <code>HOLD_UP_MS</code> (1500 ms)</td></tr>
+    <tr><td>Status LED</td><td>GPIO 2</td><td>On-board LED (no wiring)</td><td><code>PIN_LED</code></td></tr>
+    <tr><td>Sensor power</td><td>3V3, GND</td><td>All four I²C modules and the button module</td><td>–</td></tr>
+  </table>
+
+  <h3>Why two I²C buses</h3>
+  <ul>
+    <li><b>Address clash.</b> The MPU6050 and the DS3231 both use address <code>0x68</code>, so they cannot share a bus.</li>
+    <li><b>Longer wires.</b> The jumpers out to the bed add capacitance and pick up noise. On their own slower bus
+      (100 kHz, ESP32 <code>Wire1</code>) they cannot disturb the sensors on the fast bus (400 kHz, <code>Wire</code>).</li>
+  </ul>
+
+  <h3>Power</h3>
+  <ul>
+    <li><b>Best:</b> a phone charger (5 V, 1 A or more) in the wall socket and a USB cable to the ESP32. Use an
+      extension lead or a 2 m USB cable if the socket is far.</li>
+    <li><b>Power bank:</b> works, but test it first. The logger draws about 100–150 mA (about 1–1.5 Ah a night, so a
+      10,000 mAh bank lasts several nights), and many banks switch off when the current is that low. Leave it running
+      for 1–2 hours and check the LED still blinks every 10 s.</li>
+    <li><b>Not a laptop:</b> when it goes to sleep the USB power stops.</li>
+    <li>All I²C sensors take 3V3. Most breakout boards already have pull-up resistors on SDA/SCL.</li>
+    <li><b>Button module:</b> + to <b>3V3</b>, never 5 V. The ESP32 pins are not 5 V tolerant, and on some KY-004
+      boards S is pulled up to +.</li>
+    <li>Everything on the bed is 3.3 V and low current, so there is no shock risk. The risk is a jumper pulled off
+      when you turn over. See section 3 for routing.</li>
+    <li>If the power is cut during the night, nothing already saved is lost. At the next boot the logger carries on
+      in the same night file with the same label.</li>
+  </ul>
+
+  <h3>Jumper wires to the bed</h3>
+  <ul>
+    <li>The bed bus needs four wires to each sensor: 3V3, GND, SDA (GPIO 32) and SCL (GPIO 33). Both sensors connect to the
+      same four breadboard rows.</li>
+    <li>Two 20 cm jumpers plugged end to end (about 40 cm) reach from the bedside table to the MPU6050 on the mattress.
+      Wrap each joint in tape so it cannot pull apart.</li>
+    <li>Twist the four wires of each sensor loosely together. It keeps them tidy and reduces noise.</li>
+    <li>Tape the bundle to the edge of the table once, so a pull on the wires lands on the tape, not on the breadboard
+      pins.</li>
+  </ul>
+  <div class="tip"><b>If the bed bus is unreliable</b> (the boot scan sometimes misses 0x68 or 0x29, or windows show
+    <code>imu=0</code>), push every jumper fully into the breadboard, replace loose jumpers, shorten the chain, and add
+    4.7 kΩ pull-ups from SDA and SCL to 3V3 on the breadboard.</div>
+
+  <h3>Assembly checklist</h3>
+  <ul class="check">
+    <li>All four I²C modules: VCC → 3V3, GND → GND.</li>
+    <li>BH1750 ADDR left open or tied to GND (address 0x23). MPU6050 AD0 to GND or open (0x68).</li>
+    <li>CR2032 cell fitted in the DS3231 module.</li>
+    <li>Buzzer is passive. A quick test: an active buzzer beeps on its own when you connect it to 3V3, a passive one does not.</li>
+    <li>Button module: S → GPIO 25, + → 3V3, − → GND. Put it where your hand finds it in the dark, and tape it down so a hold does not drag it.</li>
+    <li>The BH1750 faces up, toward the room, not hidden behind the breadboard wires.</li>
+    <li>Every jumper pushed fully in. Breadboard contacts are the most common fault.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 3 INSTALL -->
+<section class="flow">
+  <h2>3 · Where to install everything</h2>
+
+  <figure>
+    <svg viewBox="0 0 760 300" role="img" aria-label="Installation, seen from the foot of the bed">
+      <path d="M10 282 H750" class="ln"/>
+      <rect x="20" y="40" width="18" height="242" fill="#e3e7eb" stroke="#1d2329"/>
+      <text x="29" y="32" text-anchor="middle" class="ts">wall</text>
+      <rect x="60" y="205" width="420" height="45" rx="3" fill="#d9c2a3" stroke="#1d2329"/>
+      <rect x="70" y="250" width="12" height="32" fill="#d9c2a3" stroke="#1d2329"/><rect x="458" y="250" width="12" height="32" fill="#d9c2a3" stroke="#1d2329"/>
+      <rect x="60" y="168" width="420" height="37" rx="8" fill="#eef1f4" stroke="#1d2329"/>
+      <text x="130" y="192" text-anchor="middle" class="ts">mattress</text>
+      <path d="M270 168 V205" class="ln dash"/>
+      <text x="270" y="232" text-anchor="middle" class="ts">centre line</text>
+      <ellipse cx="365" cy="146" rx="72" ry="22" fill="#9fb7cf" stroke="#1d2329"/>
+      <text x="365" y="150" text-anchor="middle" class="ts" style="fill:#1d2329">you (torso)</text>
+      <rect x="345" y="166" width="26" height="5" fill="#c2410c"/>
+      <path d="M358 171 V190 H300" class="ln" style="stroke:#c2410c"/>
+      <text x="296" y="194" text-anchor="end" class="ts" style="fill:#c2410c">MPU6050 under the sheet</text>
+      <path d="M293 146 H40" stroke="#c2410c" stroke-width="1" stroke-dasharray="2 4" fill="none"/>
+      <text x="160" y="138" text-anchor="middle" class="ts" style="fill:#c2410c">empty bed: beam reaches the far side / out of range</text>
+      <rect x="520" y="172" width="150" height="110" fill="#d9c2a3" stroke="#1d2329"/>
+      <text x="595" y="240" text-anchor="middle" class="ts">bedside table</text>
+      <rect x="560" y="160" width="100" height="12" rx="2" fill="#fff" stroke="#1d2329"/>
+      <text x="640" y="150" text-anchor="middle" class="ts">breadboard + ESP32 + button</text>
+      <rect x="512" y="140" width="40" height="32" fill="#f3f5f7" stroke="#1d2329"/>
+      <text x="532" y="160" text-anchor="middle" class="ts" style="font-size:8px">books</text>
+      <rect x="500" y="139" width="12" height="14" fill="#1d2329"/>
+      <polygon points="500,146 437,132 437,160" fill="#c2410c" fill-opacity="0.18" stroke="#c2410c" stroke-dasharray="4 3"/>
+      <text x="505" y="96" text-anchor="middle" class="t" style="font-weight:700">VL53L0X aimed across the bed</text>
+      <path d="M505 100 V136" class="ln"/>
+      <path d="M490 166 V148" class="ln" marker-start="url(#ah)" marker-end="url(#ah)"/>
+      <text x="486" y="108" text-anchor="end" class="ts">15–25 cm above</text>
+      <text x="486" y="120" text-anchor="end" class="ts">the mattress</text>
+      <path d="M565 171 C 540 178, 500 180, 482 186 L 372 171" fill="none" stroke="#c2410c" stroke-width="2" stroke-dasharray="6 3"/>
+      <rect x="712" y="232" width="24" height="30" rx="3" fill="#fff" stroke="#1d2329"/>
+      <text x="724" y="276" text-anchor="middle" class="ts">socket</text>
+      <path d="M660 166 C 700 166, 720 190, 724 232" fill="none" stroke="#1d2329" stroke-width="2"/>
+      <text x="706" y="244" text-anchor="end" class="ts">USB charger</text>
+    </svg>
+    <figcaption>Figure 3. Seen from the foot of the bed. The ToF sensor sits on a stack of books at the table edge,
+      15–25 cm above the mattress, and points horizontally across the bed at your torso. The MPU6050 lies under the
+      sheet. The jumpers run from the breadboard over the mattress edge under the sheet.</figcaption>
+  </figure>
+
+  <figure>
+    <svg viewBox="0 0 760 320" role="img" aria-label="Installation, top view">
+      <rect x="130" y="20" width="440" height="230" rx="10" fill="#eef1f4" stroke="#1d2329" stroke-width="1.3"/>
+      <text x="140" y="14" class="ts">head</text><text x="560" y="14" text-anchor="end" class="ts">foot</text>
+      <rect x="142" y="38" width="48" height="90" rx="10" fill="#fff" stroke="#1d2329"/>
+      <rect x="142" y="142" width="48" height="90" rx="10" fill="#fff" stroke="#1d2329"/>
+      <path d="M130 135 H570" class="ln dash"/>
+      <text x="565" y="129" text-anchor="end" class="ts">mattress centre line</text>
+      <circle cx="170" cy="188" r="17" fill="#f1d3b5" stroke="#1d2329"/>
+      <ellipse cx="335" cy="188" rx="145" ry="34" fill="#9fb7cf" fill-opacity="0.8" stroke="#1d2329"/>
+      <text x="440" y="192" class="ts" style="fill:#1d2329">your side</text>
+      <rect x="262" y="170" width="22" height="14" fill="#c2410c"/>
+      <path d="M244 135 V177" class="ln" marker-start="url(#ah)" marker-end="url(#ah)"/>
+      <text x="238" y="160" text-anchor="end" class="ts">≈20 cm</text>
+      <rect x="250" y="262" width="150" height="52" fill="#d9c2a3" stroke="#1d2329"/>
+      <rect x="300" y="276" width="90" height="28" rx="3" fill="#fff" stroke="#1d2329"/>
+      <text x="345" y="294" text-anchor="middle" class="ts">breadboard</text>
+      <rect x="320" y="262" width="14" height="10" fill="#1d2329"/>
+      <polygon points="327,262 312,222 342,222" fill="#c2410c" fill-opacity="0.18" stroke="#c2410c" stroke-dasharray="4 3"/>
+      <path d="M300 284 H262 V256 Q262 250 268 250 H273 V184" fill="none" stroke="#c2410c" stroke-width="2" stroke-dasharray="6 3"/>
+      <g>
+        <rect x="596" y="50" width="14" height="10" fill="#c2410c"/><text x="616" y="59" class="t">MPU6050 under the sheet</text>
+        <polygon points="596,92 612,84 612,100" fill="#c2410c" fill-opacity="0.18" stroke="#c2410c" stroke-dasharray="3 2"/><text x="616" y="96" class="t">ToF beam to the torso</text>
+        <path d="M596 125 H612" fill="none" stroke="#c2410c" stroke-width="2" stroke-dasharray="6 3"/><text x="616" y="129" class="t">jumper wires</text>
+      </g>
+    </svg>
+    <figcaption>Figure 4. Top view. The table stands beside your side of the bed at torso height. The ToF beam crosses
+      the mattress edge and hits your torso. The MPU6050 is about 20 cm from the centre line toward your side.</figcaption>
+  </figure>
+</section>
+
+<section class="flow">
+  <h3>MPU6050 (movement): on top of the mattress, under the fitted sheet</h3>
+  <ul>
+    <li>Put it in a <b>thin, flat, rigid case</b> (a mint tin, a small plastic box or a stiff plastic sleeve) so it lies
+      flat and cannot bend.</li>
+    <li>Lay it <b>on top of the mattress, under the fitted sheet</b>, at torso height, about <b>15–20 cm in from the edge</b>
+      on your side, close to your body but not where you lie on it. The tension of the sheet presses it onto the mattress,
+      so it moves with the surface without any tape.</li>
+    <li>If your sheet is a flat one (not fitted), tuck it under a mattress topper or protector instead, if you have one.</li>
+    <li><b>Not under the mattress.</b> A thick mattress absorbs almost all movement: knocking on the bed hardly moves
+      the underside.</li>
+    <li><b>Not lying loose</b> in a fold of fabric or a gap. Nothing presses it to the mattress, so small movements never
+      reach it. (A loose sensor that slides or tips is less of a problem than it sounds: the features use the size of
+      the acceleration, not its direction, so a slip shows up as one spike in one window.)</li>
+    <li><b>Alternative:</b> inside the pillowcase, under the pillow. The signal is strong because the pillow moves with
+      your head, but a pillow that falls off or is moved makes that night's data odd.</li>
+    <li>Put it back <b>in the same place every night</b> (measure from the corner of the mattress): movement values depend on where it sits.</li>
+    <li>At every boot the firmware measures the gyro offset for 1 second. Keep the bed still while the logger starts.</li>
+  </ul>
+  <p><b>Testing a position:</b> watch the <code>[WIN]</code> line in the serial monitor (one every 10 s). Lie still for a
+    minute, then turn over once. A good position gives <code>moves=0</code> and low <code>jerk</code> while you are still,
+    and clearly higher <code>jerk</code> and <code>moves</code> in the window where you turned over. If the two look almost
+    the same, try another position before changing <code>MOVE_JERK_MG</code> in <code>config.h</code>.</p>
+
+  <h3>VL53L0X (distance to the body), aimed from the side</h3>
+  <ul>
+    <li>Put it at the edge of the bedside table on a stack of books or a box, <b>15–25 cm above the mattress</b>,
+      pointing <b>horizontally across the bed at your torso</b>. Tape it to the books (not to the bed) so it cannot tilt.
+      This needs the table to be at about mattress height; if it is lower, add books or a box until it is.</li>
+    <li>Keep your torso within about <b>80 cm–1 m</b> of the sensor. A body reflects less than a white target, so beyond about 1 m the
+      readings get patchy (e.g. only 30 of 50 valid) and look like an empty bed. 2 m is too far.</li>
+    <li>Aim at the chest or hip, below the pillow, not at the face, and make sure the blanket cannot fall in front of it.</li>
+    <li>Not on the ceiling: a ceiling is usually more than 1.5 m above the mattress, and the sensor reads at most
+      about 1.2 m.</li>
+    <li>The firmware runs it in long-range mode (signal limit 0.1 MCPS, 100 ms timing budget). Bright sunlight on the
+      sensor shortens the range.</li>
+    <li>The AI only uses how often the sensor gets a reading, the mean distance and how much it varies. Any position
+      works as long as it is <b>the same every night</b>, and the real bed node is later mounted the same way.</li>
+  </ul>
+  <p><b>Aiming it:</b> open the serial monitor and type <code>t</code>. Every reading is printed (5 per second).
+    Type <code>t</code> again to stop. What you should see:</p>
+  <table>
+    <tr><th>Situation</th><th>Expected reading</th><th>What it tells you</th></tr>
+    <tr><td>Empty bed</td><td>long: the far side of the bed or the wall, or <code>out of range</code></td><td>Nothing in the beam</td></tr>
+    <tr><td>Lying on your side of the bed</td><td>clearly shorter than the empty bed and steady (e.g. 400–900 mm), about 45–50 of 50 readings valid</td><td>The beam hits your torso</td></tr>
+    <tr><td>Turning over</td><td>jumps around for a few seconds</td><td>Shows up as a higher <code>tof_std_mm</code></td></tr>
+  </table>
+  <p class="small muted">Sitting up and lying down look more alike from the side than from above, but the MPU6050
+    separates them by movement and tilt. The ToF's main job here is "someone in bed" versus "bed empty".</p>
+
+  <h3>Breadboard (ESP32)</h3>
+  <ul>
+    <li>Not on the bed: it would get lain on, dragged by the blanket, and the MPU6050 would feel the board itself.</li>
+    <li>Put it on the bedside table (or a chair or box) <b>beside your side of the bed, at about mattress height</b>.
+      If your mattress is on the floor, the floor next to it is fine.</li>
+    <li>Within arm's reach, so you can press the button lying down.</li>
+    <li>The BH1750 faces up toward the room. Do not point it straight at a bedside lamp: it should measure the room's
+      light (lights on or off, daylight).</li>
+    <li>The buzzer should be loud enough to hear under a blanket, but probes are intentionally soft.</li>
+  </ul>
+
+  <h3>Wire routing</h3>
+  <ul>
+    <li>Run the MPU6050 jumpers over the mattress edge and under the sheet, so you never lie on a joint.</li>
+    <li>Leave some slack and tape the bundle to the table edge (strain relief). A pull on the wires should pull the
+      tape, not the breadboard pins.</li>
+    <li>Keep the ToF jumpers short and away from where you get in and out of bed.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 4 SETUP -->
+<section>
+  <h2>4 · Firmware setup and first boot</h2>
+  <h3>1. Credentials</h3>
+  <p>Copy <code>include/secrets.example.h</code> to <code>include/secrets.h</code> (this file is git-ignored and must
+    never be committed), then fill in:</p>
+  <pre>#define WIFI_SSID             "your-hotspot"
+#define WIFI_PASSWORD         "your-password"
+
+// a NETPIE device of its own (NOT the gateway's key, or the two boards kick each other off)
+#define LOGGER_MQTT_CLIENT_ID "netpie-logger-client-id"
+#define LOGGER_MQTT_TOKEN     "netpie-logger-token"
+#define LOGGER_MQTT_SECRET    "netpie-logger-secret"
+
+#define DISCORD_WEBHOOK_URL   "https://discord.com/api/webhooks/..."   // same as the gateway</pre>
+  <p>Without the three <code>LOGGER_MQTT_*</code> lines the logger still records to flash, sends the nights to Discord and uses
+    Wi-Fi for the clock (NTP). <b>Do set <code>DISCORD_WEBHOOK_URL</code>:</b> without it the night files stay in flash, where
+    there is room for only about 3, and you would have to copy each one out over USB (section 8). Optionally define <code>NETPIE_ROOT_CA</code> so TLS also checks the server's certificate. Without it the
+    connection is still encrypted, but the server is not verified.</p>
+
+  <h3>2. Build and upload</h3>
+  <pre>git checkout data_collection
+pio run -e logger -t upload -t monitor      # logger is the default env on this branch</pre>
+  <p>Each build writes the build time into the firmware (<code>scripts/build_time.py</code>). On the first boot after an
+    upload the clock starts from that time, even without Wi-Fi.</p>
+  <p>The <code>logger</code> env uses the partition table <code>no_ota.csv</code> (2 MB program, about 1.9 MB LittleFS for the
+    files). On the first boot after switching to it the file system is formatted automatically, so any files from an
+    older layout are gone. There is no over-the-air update; upload over USB.</p>
+
+  <h3>3. Read the boot log</h3>
+  <p>The serial monitor (115200 baud) shows a self-test. A healthy boot looks like this:</p>
+  <pre>=== Doomclock data-collection logger ===
+[I2C] box bus (21/22): 0x23 0x57 0x68  (expected BH1750 0x23, DS3231 0x68 + EEPROM 0x57)
+[I2C] bed bus (32/33): 0x29 0x68  (expected MPU6050 0x68, VL53L0X 0x29)
+[BTN] GPIO 25 idle HIGH -> pressed = LOW (hold 1500 ms = UP)
+[TIME] first boot of this firmware: clock set from build time — NTP will fine-tune it
+[TIME] DS3231 ok, clock valid
+[FS] flash ok, 1904 KB free of 1920 KB
+[IMU] WHO_AM_I = 0x68 — keep the bed still for 1 s (gyro bias)
+[TOF] VL53L0X ok (long-range mode)
+[LUX] BH1750 ok
+[CLOUD] Wi-Fi "your-hotspot", NETPIE on
+Commands: s = status, t = live ToF, W07:30 = wake time (alarm test: set it to the next minute),
+          e = end the night now and send the file to Discord,
+          ls = files in flash, cat /night_....csv = print a file, b = buzzer test
+[CLOUD] NETPIE connected
+[WIN] seq=0 imu=250 moves=0 jerk=3/9 mg gyro=21 cdps tof=812 mm (50/50 ok) lux=4</pre>
+  <p>From then on a <code>[WIN]</code> line appears every 10 seconds. Nothing is saved until you start a night with a
+    short press (section 5). From then on the on-board LED blinks briefly each time a row is saved. Any line saying
+    <code>NOT FOUND</code>, <code>MISSING</code> or <code>FAILED</code> is covered in section 9.</p>
+  <div class="tip"><b>Check the <code>[BTN]</code> line.</b> The firmware decides at boot which level means "pressed", from the
+    level it sees while nobody touches the button. Do not hold the button while plugging in. If presses register when
+    you let go instead of when you press, reboot without touching it.</div>
+
+  <h3>4. Serial commands</h3>
+  <table>
+    <tr><th>Type</th><th>Does</th></tr>
+    <tr><td><code>s</code></td><td>Status: each sensor ok/MISSING, flash rows saved/failed, cloud up/down, clock valid, current
+      local time, <code>wake_rel</code>, current label, probes, wake time, alarm state, night session state and file, nights waiting for Discord</td></tr>
+    <tr><td><code>t</code></td><td>Toggle live ToF readings (for aiming the sensor)</td></tr>
+    <tr><td><code>W07:30</code></td><td>Set the daily wake time (24 h, <code>w07:30</code> works too, then Enter). It is stored in flash and kept
+      across reboots. The default is 07:00. It fills the <code>wake_rel_min</code> column. Set it to the time of the phone
+      alarm. The buzzer alarm is off by default (section 5).</td></tr>
+    <tr><td><code>e</code></td><td>End the night now (without waiting 30 min after UP) and send the file to Discord. For testing.</td></tr>
+    <tr><td><code>ls</code></td><td>List the files in flash with their sizes, and the free space</td></tr>
+    <tr><td><code>cat /night_….csv</code></td><td>Print a whole file between <code>----- BEGIN</code> and <code>----- END</code> lines, to copy it out over USB
+      (section 8)</td></tr>
+    <tr><td><code>b</code></td><td>Buzzer test: plays the five tones (night start, awake, UP, probe, sent) one after another</td></tr>
+    <tr><td><code>bz</code></td><td>Raw buzzer test without the tone generator: 1 s of 2 kHz, then 1 s steady HIGH. Silence here
+      means a wiring or buzzer problem, not the firmware (section 9).</td></tr>
+  </table>
+  <p class="small muted">Type the command and press Enter. The characters are echoed as you type.</p>
+  <p class="small muted">The laptop is only needed for setup. During the night the logger runs on a USB charger alone.</p>
+</section>
+
+<!-- ============================================================ 5 LABELS -->
+<section class="flow">
+  <h2>5 · Labelling: the button, probes and alarm</h2>
+  <h3>Night sessions: when data is saved and sent</h3>
+  <p>The logger only saves during a night. A night starts with a short press and ends once you have been up (button
+    held) for 30 minutes, or right away when you <b>double-click after the hold</b>. Then the file is closed and sent to Discord.
+    The 30-minute wait keeps a trip to the toilet inside the same night, and records some <code>UP</code> rows, which the AI needs
+    to learn "out of bed".</p>
+  <figure>
+    <svg viewBox="0 0 760 175" role="img" aria-label="Night session states">
+      <defs><marker id="ah5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1d2329"/></marker></defs>
+      <style>.a5{stroke:#1d2329;stroke-width:1.4;fill:none;marker-end:url(#ah5)}</style>
+      <rect x="10" y="60" width="130" height="54" rx="8" fill="#f3f5f7" stroke="#1d2329" stroke-width="1.3"/>
+      <text x="75" y="84" text-anchor="middle" class="tb">IDLE</text>
+      <text x="75" y="101" text-anchor="middle" class="ts">nothing saved (day)</text>
+      <rect x="210" y="60" width="150" height="54" rx="8" fill="#eef4fb" stroke="#1565c0" stroke-width="1.5"/>
+      <text x="285" y="84" text-anchor="middle" class="tb">RECORDING</text>
+      <text x="285" y="101" text-anchor="middle" class="ts">row every 10 s → flash</text>
+      <rect x="430" y="60" width="150" height="54" rx="8" fill="#fff6ef" stroke="#c2410c" stroke-width="1.5"/>
+      <text x="505" y="84" text-anchor="middle" class="tb">UP_PENDING</text>
+      <text x="505" y="101" text-anchor="middle" class="ts">still saving (UP rows)</text>
+      <rect x="640" y="60" width="110" height="54" rx="8" fill="#eef7ee" stroke="#2e7d32" stroke-width="1.5"/>
+      <text x="695" y="84" text-anchor="middle" class="tb">SEND</text>
+      <text x="695" y="101" text-anchor="middle" class="ts">file → Discord</text>
+      <path d="M140 80 H208" class="a5"/><text x="174" y="72" text-anchor="middle" class="t" style="font-weight:700">short</text>
+      <path d="M360 80 H428" class="a5"/><text x="394" y="72" text-anchor="middle" class="t" style="font-weight:700">hold</text>
+      <path d="M580 80 H638" class="a5"/><text x="609" y="56" text-anchor="middle" class="t">30 min</text>
+      <text x="609" y="72" text-anchor="middle" class="t" style="font-weight:700">or double</text>
+      <path d="M505 114 C 505 150, 285 150, 285 116" class="a5"/>
+      <text x="395" y="164" text-anchor="middle" class="t"><tspan style="font-weight:700">short</tspan> within 30 min: same night</text>
+      <path d="M695 60 C 695 18, 75 18, 75 58" class="a5"/>
+      <text x="385" y="13" text-anchor="middle" class="ts">retried every minute until Discord accepts it, then deleted from flash</text>
+    </svg>
+    <figcaption>Figure 5. Night session states. Separate from the labels below: the session decides <i>whether</i> a row is
+      saved, the label says <i>what</i> the row is. The session survives a power cut.</figcaption>
+  </figure>
+
+  <h3>Unplugging the logger in the morning</h3>
+  <p>The session state is kept in flash, so unplugging does not lose the night. When it is plugged in again, the logger uses
+    the DS3231 clock to decide whether the night is already over:</p>
+  <table>
+    <tr><th>When it was unplugged</th><th>When it is plugged in again</th></tr>
+    <tr><td>After a hold (UP), more than 30 min ago</td><td>The night is closed and sent to Discord as soon as Wi-Fi is up
+      (event <code>NIGHT_END_AFTER_POWER_OFF</code>)</td></tr>
+    <tr><td>After a hold, less than 30 min ago</td><td>The 30 minutes keep counting from the real time of the hold</td></tr>
+    <tr><td>No hold, and the last row in the file is more than 2 h old (<code>RESUME_MAX_GAP_MIN</code>)</td><td>The night is
+      treated as over: closed and sent</td></tr>
+    <tr><td>Short power cut during the night (under 2 h)</td><td>Recording continues in the same file (event <code>REBOOT_RESUME</code>)</td></tr>
+  </table>
+  <div class="tip"><b>Best morning routine:</b> hold (three pips) when you get up, wait a minute or two so a few UP rows are
+    saved, then <b>double-click</b> (rising three-note tone). Wait until the message appears in Discord before you unplug.
+    If you unplug too early, the night stays in the send queue in flash and goes out about a minute after the next power-up.
+    All of this needs the DS3231 with a working coin cell. Without a valid clock at boot, the logger simply continues the old file.</div>
+
+  <h3>Labels</h3>
+  <p>Each 10-second row carries the label that was active when it was saved. The AI learns three classes:
+    <b>ASLEEP</b>, <b>AWAKE_IN_BED</b> and <b>UP</b>. You set the labels with <b>one button</b>, used in two ways:</p>
+  <ul>
+    <li><b>Short press</b> means "I am in bed and awake". What it does depends on the moment (table below).</li>
+    <li><b>Hold for 1.5 s</b> means "I am getting up" (<code>UP</code>). The UP tone plays <i>while you are still holding</i>,
+      as soon as the hold registers. Let go after you hear it.</li>
+    <li><b>Double-click</b> (two presses within 0.45 s) <i>after a hold</i> means "the night is over, send it now". At any other
+      time a double-click counts as one short press, so an accidental double press at night never ends the night.</li>
+  </ul>
+  <p class="small muted">A short press acts about 0.45 s after you let go, because the logger first waits to see whether
+    a second press follows. This does not affect the data.</p>
+  <p>Each case plays its own tone, so you know what registered, even in the dark.</p>
+
+  <table>
+    <tr><th>Press</th><th>When</th><th>Tone</th><th>Result</th></tr>
+    <tr><td><b>Short</b></td><td>No night running (IDLE): lights out, going to sleep</td><td>one long, low beep</td>
+      <td>Starts the night. <code>AWAKE_IN_BED</code> (event <code>BED</code>). If you don't press again for
+        <b>30 min</b>, it becomes <code>ASLEEP</code> (event <code>ASLEEP_ASSUMED</code>). No probes.</td></tr>
+    <tr><td><b>Short</b></td><td>During the night: awake but still lying in bed</td><td>one short pip</td>
+      <td><code>AWAKE_IN_BED</code> (event <code>AWAKE</code>), then a soft probe every <b>4 min</b>.</td></tr>
+    <tr><td><b>Short</b></td><td>A probe is waiting (soft chirp in the last 30 s)</td><td>one short pip</td>
+      <td>The answer: still awake (<code>PROBE_OK</code>). The next probe comes in 4 min. If you don't answer within
+        <b>30 s</b>, the label becomes <code>ASLEEP</code> (<code>PROBE_MISS</code>).</td></tr>
+    <tr><td><b>Short</b></td><td>After a hold (UP): back in bed</td><td>one short pip</td>
+      <td>Same night continues. <code>AWAKE_IN_BED</code> (event <code>BACK_IN_BED</code>), then probes.</td></tr>
+    <tr><td><b>Hold</b></td><td>Getting out of bed</td><td>three short pips</td>
+      <td><code>UP</code>. Probes stop. When you come back, press <b>short</b>. If you are not back within <b>30 min</b>, the
+        night ends and its file is sent to Discord.</td></tr>
+    <tr><td><b>Double-click</b></td><td>After a hold: up for the day</td><td>three notes, rising</td>
+      <td>Ends the night now (event <code>NIGHT_END_BUTTON</code>) and sends the file to Discord. Safe to unplug once it is in Discord.</td></tr>
+  </table>
+  <p class="small muted">With three buttons you could press "lights out" again in the middle of the night. With one button a
+    short press at night is always "awake". That is fine: if you then fall asleep, the next unanswered probe sets
+    <code>ASLEEP</code> within about 4.5 minutes. Held by mistake while still in bed? A short press puts you back in bed.</p>
+
+  <figure>
+    <svg viewBox="0 0 760 330" role="img" aria-label="Label state diagram">
+      <defs><marker id="ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1d2329"/></marker></defs>
+      <style>.a3{stroke:#1d2329;stroke-width:1.4;fill:none;marker-end:url(#ah3)}</style>
+      <!-- states -->
+      <rect x="10" y="135" width="100" height="44" rx="22" fill="#fff" stroke="#1d2329" stroke-dasharray="4 3"/>
+      <text x="60" y="154" text-anchor="middle" class="t" style="font-weight:700">start</text>
+      <text x="60" y="169" text-anchor="middle" class="ts">no label yet</text>
+
+      <rect x="170" y="30" width="210" height="64" rx="8" fill="#eef4fb" stroke="#1565c0" stroke-width="1.5"/>
+      <text x="275" y="54" text-anchor="middle" class="tb">AWAKE_IN_BED</text>
+      <text x="275" y="72" text-anchor="middle" class="ts">lights-out timer running</text>
+      <text x="275" y="86" text-anchor="middle" class="ts">(no probes)</text>
+
+      <rect x="500" y="30" width="230" height="64" rx="8" fill="#eef4fb" stroke="#1565c0" stroke-width="1.5"/>
+      <text x="615" y="54" text-anchor="middle" class="tb">AWAKE_IN_BED</text>
+      <text x="615" y="72" text-anchor="middle" class="ts">probe every 4 min,</text>
+      <text x="615" y="86" text-anchor="middle" class="ts">30 s to answer</text>
+
+      <rect x="330" y="225" width="160" height="54" rx="8" fill="#eef7ee" stroke="#2e7d32" stroke-width="1.5"/>
+      <text x="410" y="256" text-anchor="middle" class="tb">ASLEEP</text>
+
+      <rect x="610" y="225" width="120" height="54" rx="8" fill="#fff6ef" stroke="#c2410c" stroke-width="1.5"/>
+      <text x="670" y="256" text-anchor="middle" class="tb">UP</text>
+
+      <!-- transitions -->
+      <path d="M100 140 L172 88" class="a3"/>
+      <text x="14" y="100" class="t" style="font-weight:700">short</text>
+      <text x="14" y="114" class="ts">(IDLE: new night)</text>
+
+      <path d="M380 52 H498" class="a3"/>
+      <text x="439" y="44" text-anchor="middle" class="t" style="font-weight:700">short</text>
+
+      <path d="M300 94 L380 223" class="a3"/>
+      <text x="236" y="150" class="t">30 min, no press</text>
+      <text x="236" y="164" class="ts">ASLEEP_ASSUMED</text>
+
+      <path d="M580 94 L455 223" class="a3"/>
+      <text x="535" y="150" class="t">probe not answered</text>
+      <text x="535" y="164" class="ts">PROBE_MISS</text>
+
+      <path d="M670 225 V96" class="a3"/>
+      <text x="676" y="190" class="t" style="font-weight:700">short</text>
+      <text x="676" y="204" class="ts">BACK_IN_BED</text>
+
+      <path d="M690 30 C 690 4, 735 4, 726 28" class="a3"/>
+      <text x="682" y="16" text-anchor="end" class="ts">PROBE → short = PROBE_OK</text>
+
+      <!-- rules box -->
+      <rect x="10" y="215" width="300" height="104" rx="6" fill="#f3f5f7" stroke="#cfd6dd"/>
+      <text x="22" y="236" class="t" style="font-weight:700">From any state:</text>
+      <text x="22" y="256" class="t"><tspan style="font-weight:700">hold 1.5 s</tspan> → UP</text>
+      <text x="22" y="274" class="t"><tspan style="font-weight:700">short</tspan> → AWAKE_IN_BED with probes</text>
+      <text x="22" y="292" class="ts">Only the first short press of a night (IDLE)</text>
+      <text x="22" y="309" class="ts">starts the lights-out timer instead.</text>
+    </svg>
+    <figcaption>Figure 6. How short presses, holds and timers change the label. The label appears in the CSV as
+      <code>ASLEEP</code>, <code>AWAKE_IN_BED</code> or <code>UP</code>. Before the first press of the session it is empty.</figcaption>
+  </figure>
+
+  <h3>Probes: how "awake in bed" is checked</h3>
+  <p>When you lie awake you can't keep pressing a button, and you won't notice the moment you fall asleep. So the logger asks.
+    After a short press at night (AWAKE or BACK_IN_BED) it plays a <b>very soft</b> two-note chirp every 4 minutes. If you are
+    awake, give a short press within 30 seconds. If you don't answer, you were probably asleep, and the label switches to ASLEEP. The chirp is
+    deliberately quiet so it does not wake a sleeper.</p>
+  <figure>
+    <svg viewBox="0 0 760 160" role="img" aria-label="Probe timeline">
+      <rect x="60" y="64" width="625" height="14" fill="#eef4fb" stroke="#1565c0"/>
+      <rect x="685" y="64" width="60" height="14" fill="#eef7ee" stroke="#2e7d32"/>
+      <text x="372" y="58" text-anchor="middle" class="ts" style="fill:#1565c0">label AWAKE_IN_BED</text>
+      <text x="715" y="58" text-anchor="middle" class="ts" style="fill:#2e7d32">ASLEEP</text>
+      <path d="M40 100 H750" class="ln"/>
+      <g class="ln">
+        <path d="M60 94 V106"/><path d="M260 94 V106"/><path d="M460 94 V106"/><path d="M660 94 V106"/>
+      </g>
+      <rect x="260" y="64" width="25" height="14" fill="#1565c0" fill-opacity="0.35"/>
+      <rect x="460" y="64" width="25" height="14" fill="#1565c0" fill-opacity="0.35"/>
+      <rect x="660" y="64" width="25" height="14" fill="#c2410c" fill-opacity="0.45"/>
+      <g class="tm" text-anchor="middle"><text x="60" y="120">0:00</text><text x="260" y="120">4:00</text><text x="460" y="120">8:00</text><text x="660" y="120">12:00</text></g>
+      <text x="60" y="140" text-anchor="middle" class="t">short press</text>
+      <text x="260" y="140" text-anchor="middle" class="t">probe ♪ → short</text>
+      <text x="260" y="154" text-anchor="middle" class="ts">PROBE_OK</text>
+      <text x="460" y="140" text-anchor="middle" class="t">probe ♪ → short</text>
+      <text x="460" y="154" text-anchor="middle" class="ts">PROBE_OK</text>
+      <text x="640" y="140" text-anchor="middle" class="t">probe ♪, no answer</text>
+      <text x="700" y="34" text-anchor="middle" class="ts">12:30 PROBE_MISS</text>
+      <path d="M690 38 L686 62" class="ln"/>
+    </svg>
+    <figcaption>Figure 7. Example. Shaded blocks are the 30-second answer windows. Rows saved while a probe is waiting have
+      <code>probe = 1</code>. After a miss, probes stop until your next short press.</figcaption>
+  </figure>
+
+  <h3>Alarm (off by default: use the phone alarm)</h3>
+  <p>The buzzer alarm is turned off (<code>ALARM_ENABLE 0</code> in <code>config.h</code>). Wake up with a normal phone alarm and
+    press the button as usual: short if you stay in bed, hold when you get up. Still set <code>W</code> to the phone alarm time,
+    because every row stores <code>wake_rel_min</code>: minutes relative to this night's wake time (negative before it).
+    With <code>ALARM_ENABLE 1</code> the buzzer alarm works as follows:</p>
+  <ul>
+    <li>At the wake time (<code>W07:30</code>, default 07:00) the buzzer rings a loud repeating pattern, once a day, unless the label is already UP.
+      So it only rings on nights you started with a short press: during the day the label stays UP from the morning before.</li>
+    <li>Any press stops it. Give a <b>short</b> press if you stay in bed, or <b>hold</b> if you get up, so the label is right.
+      If it rings when no night is running, the press only silences it (event <code>ALARM_OFF</code>) and does not start a night.</li>
+    <li>It gives up after 10 minutes (event <code>ALARM_TIMEOUT</code>). The alarm itself never changes the label.</li>
+  </ul>
+
+  <h3>Tones</h3>
+  <table>
+    <tr><th>Sound</th><th>Meaning</th></tr>
+    <tr><td>One short pip at power-up</td><td>Booted, buzzer works</td></tr>
+    <tr><td>One long, low beep (1.5 kHz, 0.35 s)</td><td>Short press: night started (lights out)</td></tr>
+    <tr><td>One short pip (2.7 kHz)</td><td>Short press: awake / probe answered / back in bed</td></tr>
+    <tr><td>Three short pips</td><td>Hold registered: UP (you can let go)</td></tr>
+    <tr><td>Three notes rising (1.5 → 2 → 2.7 kHz), last one long</td><td>Double-click after UP: night closed, sending to Discord</td></tr>
+    <tr><td>Very soft chirp (2 → 2.6 kHz)</td><td>Probe: short press within 30 s if you are awake</td></tr>
+    <tr><td>Loud beep-beep-BEEP, repeating</td><td>Alarm (only with <code>ALARM_ENABLE 1</code>)</td></tr>
+  </table>
+  <p class="small muted">The volumes are <code>BZ_VOL_PRESS</code>, <code>BZ_VOL_PROBE</code> and <code>BZ_VOL_ALARM</code> in
+    <code>config.h</code> (duty 0–512). Type <code>b</code> to hear all tones.</p>
+
+  <div class="note"><b>Forgot a button?</b> Write the time and what happened in a phone note
+    (for example "01:10 fell asleep, 03:20 toilet"). Add it when training with <code>--labels</code> (section 8).</div>
+</section>
+
+<!-- ============================================================ 6 INTERNALS -->
+<section>
+  <h2>6 · How the system works inside</h2>
+  <p>The firmware runs five FreeRTOS tasks. Sensing has the highest priority so the 25 Hz sampling never stalls.
+    Wi-Fi and TLS run alone on core 0, so a slow network cannot delay sensing or saving.</p>
+
+  <figure>
+    <svg viewBox="0 0 760 330" role="img" aria-label="Tasks and data flow">
+      <defs><marker id="ah4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1d2329"/></marker></defs>
+      <style>.a4{stroke:#1d2329;stroke-width:1.4;fill:none;marker-end:url(#ah4)}</style>
+      <rect x="10" y="40" width="130" height="80" rx="6" class="mod"/>
+      <text x="75" y="60" text-anchor="middle" class="tb">Sensors</text>
+      <text x="75" y="78" text-anchor="middle" class="ts">MPU6050 25 Hz</text>
+      <text x="75" y="93" text-anchor="middle" class="ts">VL53L0X 5 Hz</text>
+      <text x="75" y="108" text-anchor="middle" class="ts">BH1750 1 Hz</text>
+
+      <rect x="185" y="45" width="140" height="70" rx="6" fill="#1d2329"/>
+      <text x="255" y="68" text-anchor="middle" class="tb" style="fill:#fff">TaskSense</text>
+      <text x="255" y="85" text-anchor="middle" class="ts" style="fill:#cfd6dd">prio 3 · core 1</text>
+      <text x="255" y="100" text-anchor="middle" class="ts" style="fill:#cfd6dd">builds 10 s windows</text>
+
+      <rect x="385" y="45" width="140" height="70" rx="6" fill="#1d2329"/>
+      <text x="455" y="68" text-anchor="middle" class="tb" style="fill:#fff">TaskLog</text>
+      <text x="455" y="85" text-anchor="middle" class="ts" style="fill:#cfd6dd">prio 2 · core 1</text>
+      <text x="455" y="100" text-anchor="middle" class="ts" style="fill:#cfd6dd">window + label → row</text>
+
+      <rect x="185" y="200" width="140" height="70" rx="6" fill="#1d2329"/>
+      <text x="255" y="223" text-anchor="middle" class="tb" style="fill:#fff">TaskUi</text>
+      <text x="255" y="240" text-anchor="middle" class="ts" style="fill:#cfd6dd">prio 2 · core 1 · 20 ms</text>
+      <text x="255" y="255" text-anchor="middle" class="ts" style="fill:#cfd6dd">button, probes, alarm</text>
+
+      <rect x="10" y="200" width="130" height="34" rx="6" class="mod"/>
+      <text x="75" y="221" text-anchor="middle" class="t">Button</text>
+      <rect x="10" y="244" width="130" height="34" rx="6" class="mod"/>
+      <text x="75" y="265" text-anchor="middle" class="t">Buzzer · LED</text>
+
+      <rect x="385" y="150" width="140" height="36" rx="6" fill="#fff" stroke="#1565c0" stroke-width="1.5"/>
+      <text x="455" y="167" text-anchor="middle" class="t" style="font-weight:700">current label</text>
+      <text x="455" y="180" text-anchor="middle" class="ts">(mutex-protected)</text>
+
+      <rect x="590" y="30" width="160" height="54" rx="6" class="box"/>
+      <text x="670" y="52" text-anchor="middle" class="tb">Flash (LittleFS)</text>
+      <text x="670" y="70" text-anchor="middle" class="ts">night_*.csv · ev_*.csv</text>
+
+      <rect x="590" y="130" width="160" height="70" rx="6" fill="#1d2329"/>
+      <text x="670" y="153" text-anchor="middle" class="tb" style="fill:#fff">TaskCloud</text>
+      <text x="670" y="170" text-anchor="middle" class="ts" style="fill:#cfd6dd">prio 1 · core 0</text>
+      <text x="670" y="185" text-anchor="middle" class="ts" style="fill:#cfd6dd">Wi-Fi · MQTT · NTP</text>
+
+      <rect x="590" y="240" width="75" height="40" rx="6" class="box"/>
+      <text x="627" y="264" text-anchor="middle" class="t" style="font-weight:700">NETPIE</text>
+      <rect x="675" y="240" width="75" height="40" rx="6" class="box"/>
+      <text x="712" y="258" text-anchor="middle" class="t" style="font-weight:700">DS3231</text>
+      <text x="712" y="272" text-anchor="middle" class="ts">time</text>
+
+      <path d="M140 80 H183" class="a4"/>
+      <path d="M325 80 H383" class="a4"/>
+      <text x="354" y="72" text-anchor="middle" class="ts">gWindowQ</text>
+      <text x="354" y="96" text-anchor="middle" class="ts">(6)</text>
+      <path d="M525 65 H588" class="a4"/>
+      <text x="556" y="58" text-anchor="middle" class="ts">CSV row</text>
+      <path d="M525 100 C 560 100, 560 150, 588 152" class="a4"/>
+      <text x="545" y="94" class="ts">gCloudQ (4)</text>
+      <path d="M140 217 H183" class="a4"/>
+      <path d="M183 261 H142" class="a4"/>
+      <path d="M325 225 C 360 225, 370 175, 383 170" class="a4"/>
+      <path d="M455 150 V117" class="a4"/>
+      <text x="462" y="138" class="ts">read per row</text>
+      <text x="255" y="290" text-anchor="middle" class="ts">events → ev_*.csv + NETPIE</text>
+      <text x="255" y="304" text-anchor="middle" class="ts">night start / end → TaskDiscord</text>
+      <rect x="385" y="205" width="140" height="55" rx="6" fill="#1d2329"/>
+      <text x="455" y="226" text-anchor="middle" class="tb" style="fill:#fff">TaskDiscord</text>
+      <text x="455" y="242" text-anchor="middle" class="ts" style="fill:#cfd6dd">prio 0 · core 0</text>
+      <text x="455" y="255" text-anchor="middle" class="ts" style="fill:#cfd6dd">whole night → Discord</text>
+      <rect x="385" y="284" width="140" height="34" rx="6" class="box"/>
+      <text x="455" y="305" text-anchor="middle" class="t" style="font-weight:700">Discord</text>
+      <path d="M455 260 V282" class="a4"/>
+      <path d="M600 84 C 575 130, 560 190, 527 222" class="a4 dash"/>
+      <text x="566" y="214" class="ts">night file</text>
+      <path d="M627 200 V238" class="a4"/>
+      <path d="M712 200 V238" class="a4"/>
+    </svg>
+    <figcaption>Figure 8. Tasks and queues. A full or offline cloud queue only drops the NETPIE copy. The flash write never
+      waits for the network. TaskDiscord reads the finished file back from flash in 2 KB pieces and deletes it once Discord has it.</figcaption>
+  </figure>
+
+  <h3>Sensing: one window every 10 seconds</h3>
+  <p>TaskSense ticks at 25 Hz. Each tick reads the IMU. Every 5th tick it also reads the ToF sensor (5 Hz), and once per second
+    it reads the light sensor. Every 10 s (<code>DOOM_WINDOW_MS</code>) the samples are reduced to one window with
+    exactly the same maths as the bed node, and the counters reset.</p>
+  <table>
+    <tr><th>Feature</th><th>How it is computed</th></tr>
+    <tr><td>acc_dev (mean / max, mg)</td><td>|acceleration| minus a slow baseline (time constant about 60 s). It catches small
+      pushes on the mattress, such as breathing or shifting position.</td></tr>
+    <tr><td>jerk (mean / max, mg)</td><td>Size of the change in the acceleration vector between two samples (40 ms apart). It catches sudden movement.</td></tr>
+    <tr><td>gyro (mean / max, centi-°/s)</td><td>Rotation rate after subtracting the gyro offset. The offset is measured for 1 s at boot and then
+      slowly tracked whenever the bed is still (&lt; 1 °/s).</td></tr>
+    <tr><td>tilt_x / tilt_y (°)</td><td>Mean tilt of the sensor relative to gravity. It changes slightly when your weight moves.</td></tr>
+    <tr><td>move_count</td><td>Number of samples (out of about 250) with jerk &gt; 20 mg <i>or</i> rotation &gt; 3 °/s.</td></tr>
+    <tr><td>tof (mean / min / max / std, mm)</td><td>Statistics over the valid ToF readings (out of about 50). Readings that time out or are ≥ 8 m are skipped.</td></tr>
+    <tr><td>lightIntensity (lux)</td><td>Mean of the BH1750 readings in the window (about 10).</td></tr>
+  </table>
+
+  <h3>Labels and events (TaskUi)</h3>
+  <p>TaskUi runs every 20 ms. The button changes state after 3 identical readings in a row (60 ms debounce). A
+    <b>hold</b> fires as soon as the button has been down for 1.5 s (<code>HOLD_UP_MS</code>), while it is still held. A
+    <b>short</b> press fires 0.45 s after release (<code>DOUBLE_MS</code>), if the hold did not fire and no second press came;
+    a second press in that time makes a double-click. Which level means "pressed" is decided once at boot from
+    the idle level: KY-004 modules carry a 10 kΩ resistor pulling S one way or the other, which wins over the ESP32's
+    weaker internal pull-up. The task plays the buzzer patterns without blocking, runs the 30-minute lights-out rule, the 4-minute probes and the daily
+    alarm, and drives the LED. Every label change or event is written to <code>ev_*.csv</code>, printed as <code>[LABEL]</code>, and
+    sent to NETPIE.</p>
+
+  <h3>Timekeeping</h3>
+  <ul>
+    <li>The ESP32 clock runs in UTC. Local time is ICT (UTC+7, no daylight saving).</li>
+    <li>At boot the clock is set from the <b>DS3231</b>, which keeps time on its coin cell. On the first boot after a new upload,
+      the build time is used if the DS3231 is behind it.</li>
+    <li>Whenever Wi-Fi is up, <b>NTP</b> (<code>pool.ntp.org</code>, <code>time.google.com</code>) corrects the clock and writes the
+      result back to the DS3231.</li>
+    <li>Time counts as valid after November 2023. Nights started without a valid time go to <code>night_unknown_*.csv</code> and
+      have no timestamp, so <code>train.py</code> skips them.</li>
+  </ul>
+
+  <h3>Storage (ESP32 flash, LittleFS)</h3>
+  <ul>
+    <li>There is no SD card. Files live in a LittleFS file system in the ESP32's own 4 MB flash: about <b>1.9 MB</b> with the
+      <code>no_ota.csv</code> partition table. A night is about 0.5 MB, so there is room for about <b>3 nights</b>.</li>
+    <li>Every row is opened, appended and closed. Pulling the power loses at most the row being written. LittleFS is
+      built to survive power cuts.</li>
+    <li>A night file is <b>deleted after Discord accepts it</b>. Discord, not the flash, is the long-term record.</li>
+    <li>When a new night starts with less than <b>700 KB</b> free, the oldest files are deleted until there is room
+      (<code>[FS] flash low — deleted …</code>). This can include a night that was never sent, which is then lost, so the log
+      warns about it. Only a long Wi-Fi outage gets that far.</li>
+    <li>If a write fails, the row is counted as <i>failed</i> (<code>s</code> shows the count).</li>
+    <li>The LED blinks fast (4 times a second) if the file system could not be mounted.</li>
+    <li>The current night session (state, file name, time of the hold) and the label are kept in flash. After a power cut the
+      logger continues the same file, unless the night is already over (UP more than 30 min ago, or last row more than 2 h
+      old: see "Unplugging the logger" in section 5). If the label was AWAKE_IN_BED, probes restart to find out whether you fell asleep.</li>
+  </ul>
+
+  <h3>Discord upload</h3>
+  <ul>
+    <li>When a night ends, its file name is stored in flash (up to 4 nights waiting). TaskDiscord sends it as soon as Wi-Fi
+      is up, then retries every minute until Discord answers 2xx. Then it deletes the file from flash. It also checks once
+      right after boot, so a night left waiting goes out as soon as the logger is plugged in again.</li>
+    <li>Each attempt is logged: <code>[DISCORD] sending …</code>, <code>[DISCORD] reply: HTTP/1.1 200 OK</code>, <code>[DISCORD] HTTP 200</code>.
+      If nothing is sent, a line says why: no webhook, waiting for Wi-Fi, connect failed, or could not read the file.</li>
+    <li>One message per night: a short summary plus the whole CSV attached (about 0.5 MB a night; Discord's limit is 10 MB).
+      Example: <code>Night 2026-11-16 22:41 -> 08:35 · 3500 rows · ASLEEP 6h 10m | AWAKE_IN_BED 1h 02m | UP 0h 31m</code>.</li>
+    <li>It runs at the lowest priority and never holds the file system for more than one 2 KB read, so buttons, the buzzer and
+      the sensing are never held up by a slow upload.</li>
+  </ul>
+
+  <h3>Cloud (NETPIE)</h3>
+  <ul>
+    <li>MQTT over TLS to <code>mqtt.netpie.io:1884</code>. It publishes to <code>@shadow/data/update</code>. Keep-alive is 30 s.</li>
+    <li>Wi-Fi reconnects every 15 s and MQTT every 5 s until they are back.</li>
+    <li>There is no offline queue: rows produced while offline are only in the night file (and reach Discord with it).</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 7 DATA -->
+<section class="flow">
+  <h2>7 · Data files and NETPIE messages</h2>
+  <h3>Files in flash</h3>
+  <table>
+    <tr><th>File</th><th>Contents</th></tr>
+    <tr><td><code>/night_YYYYMMDD_HHMM.csv</code></td><td>One file per night session, named after the local time it started
+      (your first short press). One row per 10-second window, about 3,600 rows for 10 hours. This is the file sent to
+      Discord; it is deleted from flash once Discord has it.</td></tr>
+    <tr><td><code>/ev_YYYYMMDD.csv</code></td><td>Button presses, probes, alarms and night start/end
+      (<code>timestamp,time_local,event,label</code>), for checking labels afterwards. The date is the evening the night
+      started: a new file begins at noon. These stay in flash (a few KB each) until space runs low; read them with
+      <code>cat</code>.</td></tr>
+    <tr><td><code>/night_unknown_xxxxxxxx.csv</code></td><td>A night started before the clock was valid. Rows have no timestamp and cannot be used for training.</td></tr>
+  </table>
+
+  <h3>Columns of night_*.csv</h3>
+  <table class="small">
+    <tr><th>Column</th><th>Unit</th><th>Meaning</th></tr>
+    <tr><td><code>timestamp</code></td><td>ms</td><td>Unix time of the window end (UTC, milliseconds)</td></tr>
+    <tr><td><code>time_local</code></td><td>ISO 8601</td><td>Same moment in local time, e.g. <code>2026-11-16T01:23:40+07:00</code></td></tr>
+    <tr><td><code>seq</code></td><td>–</td><td>Window number since boot</td></tr>
+    <tr><td><code>label</code></td><td>–</td><td><code>ASLEEP</code> / <code>AWAKE_IN_BED</code> / <code>UP</code>, empty before the first press</td></tr>
+    <tr><td><code>probe</code></td><td>0/1</td><td>1 = a probe was waiting for an answer when the row was saved</td></tr>
+    <tr><td><code>wake_rel_min</code></td><td>min</td><td>Minutes relative to this night's wake time (negative = before)</td></tr>
+    <tr><td><code>lightIntensity</code></td><td>lux</td><td>Mean room light. Empty if the BH1750 is missing.</td></tr>
+    <tr><td><code>bed_imu_n</code></td><td>count</td><td>IMU samples in the window (about 250 when healthy)</td></tr>
+    <tr><td><code>bed_move_count</code></td><td>count</td><td>Samples that counted as movement</td></tr>
+    <tr><td><code>bed_acc_dev_mg</code>, <code>bed_acc_dev_max_mg</code></td><td>mg</td><td>Acceleration deviation, mean / max</td></tr>
+    <tr><td><code>bed_jerk_mg</code>, <code>bed_jerk_max_mg</code></td><td>mg</td><td>Jerk, mean / max</td></tr>
+    <tr><td><code>bed_gyro_cdps</code>, <code>bed_gyro_max_cdps</code></td><td>0.01 °/s</td><td>Rotation rate, mean / max</td></tr>
+    <tr><td><code>bed_tilt_x</code>, <code>bed_tilt_y</code></td><td>°</td><td>Mean tilt</td></tr>
+    <tr><td><code>bed_tof_n</code>, <code>bed_tof_valid</code></td><td>count</td><td>ToF readings attempted (about 50) / valid</td></tr>
+    <tr><td><code>bed_tof_mm</code>, <code>_min_mm</code>, <code>_max_mm</code>, <code>_std_mm</code></td><td>mm</td><td>Distance statistics (0 if no valid reading)</td></tr>
+    <tr><td><code>boot_id</code></td><td>–</td><td>Random number chosen at each boot (separates restarts)</td></tr>
+  </table>
+
+  <h3>Events in ev_*.csv</h3>
+  <table class="small">
+    <tr><th>Event</th><th>Cause</th><th>Label after</th></tr>
+    <tr><td><code>BED</code></td><td>Short press while IDLE (lights out)</td><td>AWAKE_IN_BED</td></tr>
+    <tr><td><code>BACK_IN_BED</code></td><td>Short press while UP</td><td>AWAKE_IN_BED</td></tr>
+    <tr><td><code>AWAKE</code></td><td>Short press during the night (no probe waiting)</td><td>AWAKE_IN_BED</td></tr>
+    <tr><td><code>PROBE</code> / <code>PROBE_OK</code></td><td>Probe played / answered with a short press</td><td>unchanged</td></tr>
+    <tr><td><code>PROBE_MISS</code></td><td>Probe not answered in 30 s</td><td>ASLEEP</td></tr>
+    <tr><td><code>ASLEEP_ASSUMED</code></td><td>30 min after BED with no other press</td><td>ASLEEP</td></tr>
+    <tr><td><code>UP</code></td><td>Button held 1.5 s</td><td>UP</td></tr>
+    <tr><td><code>ALARM</code> / <code>ALARM_TIMEOUT</code></td><td>Wake time reached / nobody stopped it in 10 min</td><td>unchanged</td></tr>
+    <tr><td><code>ALARM_OFF</code></td><td>Alarm silenced while no night was running</td><td>unchanged</td></tr>
+    <tr><td><code>NIGHT_START</code></td><td>Short press while IDLE: a new night file</td><td>then BED</td></tr>
+    <tr><td><code>NIGHT_END</code> / <code>NIGHT_END_MANUAL</code></td><td>30 min after UP / serial <code>e</code>: file closed and queued for Discord</td><td>unchanged</td></tr>
+    <tr><td><code>NIGHT_END_BUTTON</code></td><td>Double-click after UP: file closed and queued for Discord</td><td>unchanged</td></tr>
+    <tr><td><code>NIGHT_END_AFTER_POWER_OFF</code></td><td>Plugged in again after the night was over (UP &gt; 30 min ago, or last row &gt; 2 h old)</td><td>unchanged</td></tr>
+    <tr><td><code>REBOOT_RESUME</code></td><td>Power came back during a night: same file continues</td><td>restored</td></tr>
+  </table>
+
+  <h3>NETPIE messages</h3>
+  <p>Window rows are published with <code>"action":"bed"</code>, using the same fields as the CSV (empty values are left out), with the
+    timestamp at the top level. Events are published with <code>"action":"label"</code>:</p>
+  <pre>{"data":{"action":"bed",
+          "time_local":"2026-11-16T01:23:40+07:00",
+          "seq":512, "label":"ASLEEP", "probe":0, "wake_rel_min":-336.3,
+          "lightIntensity":0.8, "bed_imu_n":250, "bed_move_count":0,
+          ... ,
+          "boot_id":40613},
+ "timestamp":1794767020000}
+
+{"data":{"action":"label", "note":"PROBE_MISS", "label":"ASLEEP",
+          "time_local":"2026-11-16T01:10:05+07:00"},
+ "timestamp":1794766205000}</pre>
+</section>
+
+<!-- ============================================================ 8 ROUTINE -->
+<section>
+  <h2>8 · Nightly routine and training</h2>
+  <h3>Every night</h3>
+  <ol>
+    <li><b>Before bed:</b> check the charger is plugged in and the IMU is flat under the sheet in its usual spot. The LED
+      should be off (IDLE). Fast blinking means the flash file system failed (section 9).</li>
+    <li><b>Lights out:</b> <b>short press</b> (one long, low beep). This starts the night: from now on the LED blinks briefly every 10 s.</li>
+    <li><b>Lying awake</b> (can't sleep, or woke in the night): <b>short press</b>. Answer each soft chirp with a short press
+      while you are still awake. When you stop answering, the logger counts you as asleep.</li>
+    <li><b>Getting up</b> (toilet, water): <b>hold</b> until the three pips. Coming back: <b>short press</b>.</li>
+    <li><b>Morning:</b> the phone alarm rings. Short press if you stay in bed, then <b>hold</b> when you get out. After a minute or
+      two, <b>double-click</b> (rising tone) to send the night now, or just wait 30 minutes. Unplug only after the file is in Discord.
+      Unplugged too early? It is sent automatically after the next power-up.</li>
+    <li><b>Mistakes:</b> note the time and what really happened on your phone.</li>
+  </ol>
+  <div class="tip"><b>Good data:</b> at least 2 nights, more is better, and include some real lying awake in bed.
+    Keep the sensors in the same place every night.</div>
+
+  <h3>Collecting the data</h3>
+  <ul>
+    <li><b>Normal way:</b> download the CSV from each night's Discord message. Check every morning that it arrived
+      (<code>[DISCORD] HTTP 200</code> in the log, or the message in the channel): the flash only has room for about 3 unsent nights.</li>
+    <li><b>Over USB, if Discord did not work:</b> connect the laptop, open the serial monitor, type <code>ls</code> to see the
+      files, then <code>cat /night_20261116_2241.csv</code>. Copy everything between the <code>----- BEGIN</code> and
+      <code>----- END</code> lines into a text file and save it as <code>.csv</code>. Turn off the monitor's timestamps first, or
+      the copied lines will start with them. Do this during the day (IDLE), not while a night is recording.</li>
+    <li>Use only the <code>night_*.csv</code> files for training. The <code>ev_*.csv</code> files are for checking labels.</li>
+  </ul>
+
+  <h3>Training</h3>
+  <pre>pip install -r tools/ai/requirements.txt
+python3 tools/ai/train.py ~/Downloads/night_*.csv   # files from Discord (or copied over USB)
+python3 tools/ai/train.py ~/Downloads/night_*.csv --labels my_labels.csv    # with corrections</pre>
+  <ul>
+    <li>Testing is leave-one-night-out, so you need <b>at least 2 nights</b> for a meaningful accuracy.</li>
+    <li>Windows within 60 s of a label change, and awake windows up to 270 s before a missed probe, are left out as uncertain.</li>
+    <li>By default the model is written to <code>src/gateway/ai_model.h</code> (use <code>--out</code> to change it). Rebuild the
+      gateway (<code>pio run -e gateway</code>) to use it.</li>
+  </ul>
+  <p>The <code>--labels</code> file corrects or fills in labels from your notes (local time, see
+    <code>tools/ai/manual_labels.example.csv</code>):</p>
+  <pre>start,end,label
+2026-11-16 00:40,2026-11-16 01:10,AWAKE_IN_BED
+2026-11-16 01:10,2026-11-16 07:05,ASLEEP
+2026-11-16 08:02,2026-11-16 09:00,UP</pre>
+</section>
+
+<!-- ============================================================ 9 TROUBLESHOOTING -->
+<section>
+  <h2>9 · Troubleshooting</h2>
+  <table>
+    <tr><th style="width:28%">Symptom</th><th style="width:30%">Likely cause</th><th>Fix</th></tr>
+    <tr><td><code>[IMU] MPU6050 NOT FOUND</code>, or bed bus scan shows nothing</td><td>Loose jumper, SDA/SCL swapped, no 3V3</td>
+      <td>Push every jumper fully in. Make sure SDA→GPIO32 and SCL→GPIO33. Shorten the jumper chain, then add 4.7 kΩ pull-ups.</td></tr>
+    <tr><td><code>[TOF] VL53L0X NOT FOUND</code></td><td>Same as above, or XSHUT held low</td><td>Check wiring. Leave XSHUT open (it has its own pull-up on most boards).</td></tr>
+    <tr><td><code>[TOF] out of range</code> even when you are lying there</td><td>Aimed over or under your body, blocked by the blanket, or sunlight</td>
+      <td>Re-aim at torso height across the bed and check with <code>t</code>. <code>out of range</code> is normal when the bed is empty.</td></tr>
+    <tr><td><code>[LUX] BH1750 NOT FOUND</code></td><td>Box bus wiring, ADDR pulled high (0x5C)</td><td>Check SDA21/SCL22. Tie ADDR to GND. Rows are still saved, with lux empty.</td></tr>
+    <tr><td><code>[FS] LittleFS mount FAILED</code>, LED blinking fast</td><td>Wrong partition table (no file system partition)</td>
+      <td>Build with the <code>logger</code> env (it sets <code>board_build.partitions = no_ota.csv</code>) and upload again.</td></tr>
+    <tr><td><code>[FS] write failed (flash full?)</code></td><td>Several nights never reached Discord</td><td>Fix Wi-Fi / the webhook so they are sent, or
+      copy them out with <code>cat</code>. The next night start frees space by deleting the oldest files.</td></tr>
+    <tr><td><code>[FS] flash low — deleted /night_… (WARNING …)</code></td><td>An unsent night had to make room for a new one</td><td>That
+      night is lost. Check Discord every morning so it does not happen again.</td></tr>
+    <tr><td><code>moves</code> and <code>jerk</code> barely change when you turn over</td><td>IMU not pressed to the mattress (loose, or under a thick mattress)</td>
+      <td>Put it on top of the mattress under the fitted sheet, in a flat case (section 3), or in the pillowcase.</td></tr>
+    <tr><td><code>[TIME] DS3231 NOT FOUND</code></td><td>Box bus wiring</td><td>Without it, time is lost when power is cut and there is no Wi-Fi.</td></tr>
+    <tr><td><code>clock unknown</code> warnings, rows in <code>night_unknown_*.csv</code></td><td>No Wi-Fi, and the DS3231 is missing or lost power</td>
+      <td>Replace the CR2032, connect Wi-Fi once for NTP, or re-upload (sets the build time).</td></tr>
+    <tr><td>Night started but never becomes ASLEEP after 30 min</td><td>The clock was not valid at the first press</td><td>Fix the clock first (row above), then
+      start the night again (serial <code>e</code>, then a short press).</td></tr>
+    <tr><td><code>NETPIE connect failed, state 4/5</code></td><td>Wrong or missing credentials</td><td>Check <code>LOGGER_MQTT_*</code> in <code>secrets.h</code>.</td></tr>
+    <tr><td>Logger and gateway keep disconnecting from NETPIE</td><td>Both use the same NETPIE key</td><td>Create a separate NETPIE device for the logger.</td></tr>
+    <tr><td><code>[CLOUD] ... NETPIE OFF</code></td><td>No <code>LOGGER_MQTT_*</code> defined</td><td>Expected: flash + Discord only. Add credentials if you want the live view.</td></tr>
+    <tr><td><code>imu</code> much lower than 250 in <code>[WIN]</code></td><td>Unreliable bed bus</td><td>See the jumper tip in section 2.</td></tr>
+    <tr><td>LED does not blink at all</td><td>IDLE: no night running (normal during the day)</td><td>Short press to start a night. <code>s</code> shows <code>[NIGHT] IDLE</code>.</td></tr>
+    <tr><td>No file in Discord after the night</td><td>Night not over yet, no Wi-Fi, or no webhook</td>
+      <td><code>s</code> shows the session state and nights waiting. It must be 30 min after UP (or type <code>e</code>). Check <code>DISCORD_WEBHOOK_URL</code>.</td></tr>
+    <tr><td><code>[DISCORD] HTTP 401/404</code></td><td>Wrong webhook URL (or webhook deleted)</td><td>Fix <code>DISCORD_WEBHOOK_URL</code>. The night is dropped from the queue but stays in flash: copy it out with <code>cat</code>.</td></tr>
+    <tr><td><code>[DISCORD] HTTP 429</code></td><td>Discord rate limit</td><td>Nothing to do: it retries every minute.</td></tr>
+    <tr><td>Logger restarts on its own (power bank)</td><td>The bank switches off at low current</td><td>Use a phone charger in the wall, or a bank with an "always on" / low-current mode.</td></tr>
+    <tr><td>No buzzer alarm in the morning</td><td><code>ALARM_ENABLE 0</code> (default), or the night was not started</td><td>Use the phone alarm,
+      or set <code>ALARM_ENABLE 1</code> and re-upload. Short press at lights out every night.</td></tr>
+    <tr><td>No sound at all, even with <code>b</code></td><td>Wiring, wrong buzzer type, or a 3-pin module without power</td>
+      <td>Type <code>bz</code>. Silence in both parts means hardware: + leg on GPIO 13, − on GND, resistor 100–330 Ω (not more).
+        A 3-pin module also needs VCC → 3V3. A beep only in the HIGH part means an <i>active</i> buzzer: use a passive one.</td></tr>
+    <tr><td>Double-click does nothing (acts like a short press)</td><td>No hold before it, or the presses were too slow</td>
+      <td>Hold first (three pips), then two quick presses within 0.45 s.</td></tr>
+    <tr><td>No <code>[DISCORD] HTTP 200</code></td><td>See the <code>[DISCORD]</code> line printed instead</td>
+      <td><code>waiting for Wi-Fi</code>: check the hotspot. <code>connect … failed</code>: Wi-Fi without internet, or low memory.
+        <code>reply: (none — timed out)</code>: slow upload, it retries every minute. No <code>[DISCORD]</code> line at all: no night was ended yet.</td></tr>
+    <tr><td>Button does nothing</td><td>S not on GPIO 25, or + / − not connected</td><td>S → GPIO 25, + → 3V3, − → GND. Check the <code>[BTN]</code> boot line.</td></tr>
+    <tr><td>Every press acts on release, or a hold happens on its own</td><td>Button was held during boot, so the polarity was read backwards</td>
+      <td>Reboot without touching the button. <code>[BTN]</code> should say <code>idle HIGH -&gt; pressed = LOW</code> (or the reverse).</td></tr>
+    <tr><td>Hold gives the rising two-note tone instead of three notes</td><td>Released before 1.5 s</td><td>Keep holding until you hear the three notes.</td></tr>
+  </table>
+  <p class="small muted">The ESP32 serial monitor also decodes crash backtraces (<code>esp32_exception_decoder</code>). Keep the log if you
+    report a problem.</p>
+</section>
+
+</body>
+</html>

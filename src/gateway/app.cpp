@@ -2,7 +2,7 @@
 //
 //  IDLE --(bedtime window, tray empty)--> NAG --(tray down)--> LOCKED --(AI: asleep x3)--> SLEEPING
 //  LOCKED/SLEEPING --(wake time)--> ALARM --(up)--> UP --(30 min up in total)--> UNLOCKED --(tray up)--> IDLE
-//  UP --(asleep / lying in bed 2 min)--> ALARM again          NAG --(wake time, no phone)--> ALARM
+//  UP --(AI: asleep in bed 2 min, or in bed 10 min)--> ALARM   NAG --(wake time, no phone)--> ALARM
 //  Locked states: hold the button 2 min = early unlock; tray popping up without a command = emergency pin.
 //
 // "Asleep / in bed / up" comes from the on-device AI, or — in data-collection mode — from the labels
@@ -44,7 +44,8 @@ static bool prevTray = false;
 // AI / label bookkeeping
 static uint32_t lastAiAt = 0;
 static uint8_t asleepStreak = 0;
-static float inBedSec = 0;
+static float inBedSec = 0;           // UP state: time back in bed (asleep or awake) since last up
+static float asleepInBedSec = 0;     // ...of which the AI called ASLEEP
 static bool nodeWarned = false, nagNotified = false;
 static uint32_t ringPhaseStartMs = 0;
 
@@ -109,6 +110,7 @@ static void startNight(time_t wake, bool ring, bool phoneIn) {
   nodeWarned = nagNotified = false;
   asleepStreak = 0;
   inBedSec = 0;
+  asleepInBedSec = 0;
 }
 
 static void endNight(UnlockReason why) {
@@ -387,15 +389,25 @@ static void tick() {
       if (cls == WC_UP) {
         if (!P.firstUpAt) P.firstUpAt = (uint32_t)now;
         inBedSec = 0;
+        asleepInBedSec = 0;
         probeActive = false;
         setState(ST_UP);
       }
       break;
     case ST_UP:
-      if (cls == WC_UP) { P.upSec += dt; inBedSec = 0; }
+      // Back in bed after getting up: the AI decides whether this is "fell asleep again" (ring now)
+      // or "awake, just sitting/lying in bed" (pause the up timer, ring only if it goes on too long).
+      if (cls == WC_UP) { P.upSec += dt; inBedSec = 0; asleepInBedSec = 0; }
       else if (!gSettings.dataMode && (cls == WC_ASLEEP || cls == WC_AWAKE_IN_BED)) {
         inBedSec += dt;
-        if (inBedSec >= BACK_TO_BED_S) { P.backToSleep++; P.silenced = 0; setState(ST_ALARM); }
+        if (cls == WC_ASLEEP) asleepInBedSec += dt;
+        bool aiAsleep = asleepInBedSec >= BACK_TO_BED_S;
+        bool tooLong = inBedSec >= IN_BED_AWAKE_MAX_S;
+        if (aiAsleep || tooLong) {
+          postEvent("backToSleep", aiAsleep ? "AI: asleep in bed again" : "awake in bed too long");
+          P.backToSleep++; P.silenced = 0; inBedSec = 0; asleepInBedSec = 0;
+          setState(ST_ALARM);
+        }
       }
       if (P.upSec >= UP_REQUIRED_MIN * 60) {
         if (P.phoneLocked && tray) beginRelease(UR_DONE);
