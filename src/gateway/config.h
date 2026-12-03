@@ -62,7 +62,10 @@
 #define RING_ON_S          600       // ring 10 min ...
 #define RING_OFF_S         300       // ... pause 5 min (someone else sleeps in the room), repeat
 #define NODE_STALE_WARN_S  120       // no bed data this long during a locked night -> Discord warning
-#define KNOB_STEP_MIN      5         // knob on the home screen moves the next wake by 5 min
+#define ALARM_SET_TIMEOUT_MS 30000UL // alarm-set mode: no knob input this long -> back to the clock, nothing saved
+#define DOUBLE_CLICK_MS    400       // knob: second press within this after the first = double click (save)
+#define ENV_EVERY_S        30        // clock screen: show temperature / humidity / light every 30 s ...
+#define ENV_SHOW_S         5         // ... for 5 s
 
 // ---------------- data-collection mode (labelling for AI training) ----------------
 #define PROBE_INTERVAL_S   240       // after "I'm awake", ask again every 4 min

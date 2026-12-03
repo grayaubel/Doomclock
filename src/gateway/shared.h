@@ -83,23 +83,18 @@ bool timeValid();
 time_t nowUtc();
 void isoLocal(time_t t, char* out, size_t cap);
 
-// ---- settings.cpp: 7-day wake schedule + sleep goal, kept in NVS ----
-struct DaySlot { uint8_t hour, minute, ring; };   // ring 1 = sound, 0 = silent (AI still decides, phone still jailed)
+// ---- settings.cpp: one wake time (every day) + sleep goal, kept in NVS ----
 struct Settings {
-  uint8_t magic;                   // SETTINGS_MAGIC once the first-boot setup was saved
-  DaySlot day[7];                  // index = tm_wday (0 = Sunday)
+  uint8_t magic;                   // SETTINGS_MAGIC once saved (defaults until then: 07:00, 8 h)
+  uint8_t wakeHour, wakeMinute;    // the alarm, every day (set with the knob, see app.cpp)
   uint16_t sleepGoalMin;           // target sleep, minutes
   uint8_t dataMode;                // 1 = data-collection (labelling) mode
 };
-#define SETTINGS_MAGIC 0xD7
+#define SETTINGS_MAGIC 0xD8
 extern Settings gSettings;
 void settingsBegin();
-bool settingsValid();
 void settingsSave();
-time_t scheduledWakeAfter(time_t from, bool* ring);   // next scheduled wake strictly after `from`
-time_t nextWake(time_t now, bool* ring);              // includes the one-shot knob override
-void nudgeNextWake(time_t now, int minutes);          // knob: move only the next wake
-void clearWakeOverride();
+time_t nextWake(time_t now);       // the next wakeHour:wakeMinute strictly after `now`
 
 // ---- io.cpp: knob + button (ISR, E2), buzzer, servo ----
 enum InKind : uint8_t { IN_KNOB, IN_KNOB_DOWN, IN_KNOB_UP, IN_BTN_DOWN, IN_BTN_UP };

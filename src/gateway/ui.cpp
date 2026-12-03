@@ -16,7 +16,7 @@ static bool haveCal = false;
 static UiScreen screen = SCR_HOME;
 static bool fullRedraw = true;
 static Settings work;              // working copy while editing
-static int sel = -1;               // selected field: 0..6 = day time, 7 = sleep goal
+static int sel = -1;               // settings: 0 = sleep goal selected (the knob changes it), -1 = none
 
 // colours
 static uint16_t C_BG, C_CARD, C_DIGIT, C_ORANGE, C_MUTED, C_TEXT, C_GREEN, C_RED, C_BLUE, C_PANEL;
@@ -30,7 +30,7 @@ static bool touchWasDown = false;
 static const char* DAYS[7] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
 static const char* MONTHS[12] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
 
-enum : uint8_t { BA_ACTION = 0, BA_SEL_DAY = 100, BA_TOGGLE_RING = 101, BA_SEL_GOAL = 102, BA_TOGGLE_DATA = 103 };
+enum : uint8_t { BA_ACTION = 0, BA_SEL_GOAL = 102, BA_TOGGLE_DATA = 103 };
 
 static void addBtn(int x, int y, int w, int h, uint8_t action, int8_t arg = 0) {
   if (nBtns < 28) btns[nBtns++] = {(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h, action, arg};
@@ -88,7 +88,7 @@ void uiCalibrate() {
 }
 
 void uiShow(UiScreen s) {
-  if (s == SCR_SETTINGS || s == SCR_SETUP) { work = gSettings; sel = -1; }
+  if (s == SCR_SETTINGS) { work = gSettings; sel = -1; }
   screen = s;
   fullRedraw = true;
 }
@@ -96,13 +96,8 @@ void uiShow(UiScreen s) {
 UiScreen uiScreen() { return screen; }
 
 void uiKnob(int d) {
-  if (screen != SCR_SETTINGS && screen != SCR_SETUP) return;
-  if (sel >= 0 && sel < 7) {
-    int m = work.day[sel].hour * 60 + work.day[sel].minute + d * 5;
-    m = (m % 1440 + 1440) % 1440;
-    work.day[sel].hour = m / 60;
-    work.day[sel].minute = m % 60;
-  } else if (sel == 7) {
+  if (screen != SCR_SETTINGS) return;
+  if (sel == 0) {
     int g = (int)work.sleepGoalMin + d * 15;
     work.sleepGoalMin = g < 240 ? 240 : (g > 720 ? 720 : g);
   }
@@ -110,8 +105,8 @@ void uiKnob(int d) {
 }
 
 void uiKnobPress() {
-  if (screen != SCR_SETTINGS && screen != SCR_SETUP) return;
-  sel = (sel + 1) % 8;
+  if (screen != SCR_SETTINGS) return;
+  sel = sel == 0 ? -1 : 0;
   fullRedraw = true;
 }
 
@@ -125,9 +120,7 @@ UiAction uiPollTouch() {
     const Btn& b = btns[i];
     if (x < b.x || x >= b.x + b.w || y < b.y || y >= b.y + b.h) continue;
     switch (b.action) {
-      case BA_SEL_DAY:  sel = b.arg; fullRedraw = true; return UA_NONE;
-      case BA_SEL_GOAL: sel = 7; fullRedraw = true; return UA_NONE;
-      case BA_TOGGLE_RING: work.day[b.arg].ring ^= 1; fullRedraw = true; return UA_NONE;
+      case BA_SEL_GOAL: sel = 0; fullRedraw = true; return UA_NONE;
       case BA_TOGGLE_DATA: work.dataMode ^= 1; fullRedraw = true; return UA_NONE;
       default: break;
     }
@@ -140,57 +133,44 @@ UiAction uiPollTouch() {
   return UA_NONE;
 }
 
-// ---------------- settings / setup ----------------
-static void drawSettings(bool setup) {
+// ---------------- settings ----------------
+// The alarm itself is set with the knob on the clock screen; this screen only shows it.
+static void drawSettings() {
   tft.fillScreen(C_BG);
   nBtns = 0;
+  char buf[48];
   tft.setTextDatum(TL_DATUM);
   tft.setTextColor(C_ORANGE, C_BG);
-  tft.drawString(setup ? "Setup: wake time for every day" : "Wake schedule", 14, 8, 4);
-  tft.setTextColor(C_MUTED, C_BG);
-  tft.drawString("Tap a time, turn the knob (5 min). Knob press = next field.", 14, 36, 2);
-  char buf[24];
-  for (int d = 0; d < 7; d++) {
-    int y = 58 + d * 30;
-    bool s = (sel == d);
-    tft.setTextColor(C_TEXT, C_BG);
-    tft.drawString(DAYS[d], 18, y + 6, 2);
-    uint16_t f = s ? C_ORANGE : C_CARD;
-    tft.fillRoundRect(70, y, 96, 26, 6, f);
-    snprintf(buf, sizeof(buf), "%02d:%02d", work.day[d].hour, work.day[d].minute);
-    tft.setTextColor(s ? TFT_BLACK : C_DIGIT, f);
-    tft.setTextDatum(MC_DATUM);
-    tft.drawString(buf, 118, y + 14, 4);
-    addBtn(70, y, 96, 26, BA_SEL_DAY, d);
-    uint16_t rf = work.day[d].ring ? C_BLUE : C_CARD;
-    tft.fillRoundRect(176, y, 90, 26, 6, rf);
-    tft.setTextColor(C_TEXT, rf);
-    tft.drawString(work.day[d].ring ? "RING" : "SILENT", 221, y + 14, 2);
-    addBtn(176, y, 90, 26, BA_TOGGLE_RING, d);
-    tft.setTextDatum(TL_DATUM);
-  }
-  // right column
+  tft.drawString("Settings", 14, 8, 4);
   tft.setTextColor(C_TEXT, C_BG);
-  tft.drawString("Sleep goal", 300, 62, 2);
-  uint16_t gf = (sel == 7) ? C_ORANGE : C_CARD;
-  tft.fillRoundRect(300, 82, 160, 34, 6, gf);
+  snprintf(buf, sizeof(buf), "Alarm  %02d:%02d  (every day)", work.wakeHour, work.wakeMinute);
+  tft.drawString(buf, 14, 50, 4);
+  tft.setTextColor(C_MUTED, C_BG);
+  tft.drawString("To change it: press the knob on the clock screen.", 14, 80, 2);
+
+  tft.setTextColor(C_TEXT, C_BG);
+  tft.drawString("Sleep goal (tap, turn the knob)", 14, 112, 2);
+  uint16_t gf = (sel == 0) ? C_ORANGE : C_CARD;
+  tft.fillRoundRect(14, 132, 210, 44, 8, gf);
   snprintf(buf, sizeof(buf), "%dh%02d", work.sleepGoalMin / 60, work.sleepGoalMin % 60);
-  tft.setTextColor(sel == 7 ? TFT_BLACK : C_DIGIT, gf);
+  tft.setTextColor(sel == 0 ? TFT_BLACK : C_DIGIT, gf);
   tft.setTextDatum(MC_DATUM);
-  tft.drawString(buf, 380, 100, 4);
-  addBtn(300, 82, 160, 34, BA_SEL_GOAL);
+  tft.drawString(buf, 14 + 105, 132 + 22, 4);
+  addBtn(14, 132, 210, 44, BA_SEL_GOAL);
+
   tft.setTextDatum(TL_DATUM);
   tft.setTextColor(C_TEXT, C_BG);
-  tft.drawString("Data collection", 300, 128, 2);
+  tft.drawString("Data collection", 256, 112, 2);
   uint16_t df = work.dataMode ? C_GREEN : C_CARD;
-  tft.fillRoundRect(300, 148, 160, 30, 6, df);
-  tft.setTextColor(TFT_BLACK, df);
+  tft.fillRoundRect(256, 132, 210, 44, 8, df);
+  tft.setTextColor(work.dataMode ? TFT_BLACK : C_TEXT, df);
   tft.setTextDatum(MC_DATUM);
-  tft.drawString(work.dataMode ? "ON" : "OFF", 380, 163, 4);
-  addBtn(300, 148, 160, 30, BA_TOGGLE_DATA);
-  button(300, 190, 160, 30, "Touch cal", C_CARD, C_TEXT, UA_TOUCH_CAL);
-  button(300, 272, 160, 40, "SAVE", C_ORANGE, TFT_BLACK, UA_SAVED);
-  if (!setup) button(300, 228, 160, 36, "Cancel", C_CARD, C_TEXT, UA_CANCEL);
+  tft.drawString(work.dataMode ? "ON" : "OFF", 256 + 105, 132 + 22, 4);
+  addBtn(256, 132, 210, 44, BA_TOGGLE_DATA);
+
+  button(14, 196, 210, 44, "Touch cal", C_CARD, C_TEXT, UA_TOUCH_CAL);
+  button(256, 196, 210, 44, "Cancel", C_CARD, C_TEXT, UA_CANCEL);
+  button(14, 258, 452, 50, "SAVE", C_ORANGE, TFT_BLACK, UA_SAVED);
 }
 
 // ---------------- home: flip clock ----------------
@@ -474,7 +454,7 @@ static void buildBottom(const UiModel& m, Bottom& b) {
   // pill: next wake
   if (m.wake) { struct tm lt; localtime_r(&m.wake, &lt); snprintf(b.pillText, sizeof(b.pillText), "%02d:%02d", lt.tm_hour, lt.tm_min); }
   else strcpy(b.pillText, "--:--");
-  b.pillStyle = m.alarmFlash ? PILL_ORANGE : (m.ringDay ? PILL_PINK : PILL_GREY);
+  b.pillStyle = m.alarmFlash ? PILL_ORANGE : PILL_PINK;
   int tw = 0;
   for (const char* s = b.pillText; *s; s++) tw += SMALL_GLYPHS[smallIdx(*s)].adv;
   b.textX = H_PILL_X + H_PILL_PAD;
@@ -555,11 +535,60 @@ static void drawTopBar(const UiModel& m) {
 
 static char lastTop[64] = "", lastBottom[220] = "";
 
+// ---- environment view: replaces the two cards for ENV_SHOW_S every ENV_EVERY_S ----
+#define ENV_W 144
+static const int ENV_X[3] = {12, 168, 324};
+static char lastEnv[48] = "";
+
+static void fmtEnv(const UiModel& m, char v[3][12]) {
+  if (isnan(m.tempC)) strcpy(v[0], "--"); else snprintf(v[0], 12, "%.1f", m.tempC);
+  if (isnan(m.hum)) strcpy(v[1], "--"); else snprintf(v[1], 12, "%.0f", m.hum);
+  if (isnan(m.lux)) strcpy(v[2], "--"); else snprintf(v[2], 12, m.lux < 10 ? "%.1f" : "%.0f", m.lux);
+}
+
+static void drawEnv(const UiModel& m) {
+  renderRect(0, H_CARD_Y - 1, 480, H_CARD_H + 2, [](int x, int y) {
+    RGB c = hBackground(x, y);
+    for (int k = 0; k < 3; k++) {
+      if (x < ENV_X[k] - 1 || x > ENV_X[k] + ENV_W) continue;
+      float s = sdRoundRect(x + 0.5f, y + 0.5f, ENV_X[k], H_CARD_Y, ENV_W, H_CARD_H, H_CARD_R);
+      if (s > 0.5f) continue;
+      RGB f = mix(H_CARD, H_BORDER, clamp01(1.0f - fabsf(s + 0.5f)));
+      return mix(c, f, clamp01(0.5f - s));
+    }
+    return c;
+  });
+  static const char* LABEL[3] = {"TEMPERATURE", "HUMIDITY", "LIGHT"};
+  static const char* UNIT[3] = {"C", "%", "lux"};
+  char v[3][12];
+  fmtEnv(m, v);
+  tft.setTextDatum(MC_DATUM);
+  for (int k = 0; k < 3; k++) {
+    int cx = ENV_X[k] + ENV_W / 2;
+    tft.setTextColor(tft.color565(150, 150, 150));            // no background: drawn over the card
+    tft.drawString(LABEL[k], cx, H_CARD_Y + 26, 2);
+    tft.setTextColor(TFT_WHITE);
+    tft.drawString(v[k], cx, H_CARD_Y + H_CARD_H / 2, 6);
+    tft.setTextColor(C_ORANGE);
+    tft.drawString(UNIT[k], cx, H_CARD_Y + H_CARD_H - 34, 4);
+  }
+}
+
+static bool envTime(const UiModel& m) {
+  if (!m.now || m.state == ST_ALARM) return false;            // during the alarm the clock stays
+  struct tm lt;
+  localtime_r(&m.now, &lt);
+  return lt.tm_sec % ENV_EVERY_S >= ENV_EVERY_S - ENV_SHOW_S;  // e.g. :25-:29 and :55-:59
+}
+
+static bool envShown = false;
+
 static void drawHome(const UiModel& m, bool force) {
   if (force) {
     renderRect(0, 0, 480, 320, [](int x, int y) { return colonLayer(x, y, hBackground(x, y)); });
     lastTop[0] = lastBottom[0] = 0;
     flip.active = false;
+    envShown = false;
     for (int i = 0; i < 4; i++) shownD[i] = -2;
   }
 
@@ -570,10 +599,24 @@ static void drawHome(const UiModel& m, bool force) {
   snprintf(sig, sizeof(sig), "%d/%d|%d%d%d", m.now ? lt.tm_yday : -1, m.now ? lt.tm_year : -1, m.wifi, m.node, m.cloud);
   if (strcmp(sig, lastTop) != 0) { strcpy(lastTop, sig); drawTopBar(m); }
 
+  // temperature / humidity / light instead of the cards for a few seconds (not in the middle of a flip)
+  bool wantEnv = envTime(m);
+  if (wantEnv && !flip.active) {
+    char v[3][12], sigEnv[48];
+    fmtEnv(m, v);
+    snprintf(sigEnv, sizeof(sigEnv), "%s|%s|%s", v[0], v[1], v[2]);
+    if (!envShown || strcmp(sigEnv, lastEnv) != 0) { drawEnv(m); strcpy(lastEnv, sigEnv); envShown = true; }
+  } else if (envShown && !wantEnv) {                           // back to the clock: colon + both cards
+    renderRect(0, H_CARD_Y - 1, 480, H_CARD_H + 2, [](int x, int y) { return colonLayer(x, y, hBackground(x, y)); });
+    envShown = false;
+    for (int i = 0; i < 4; i++) shownD[i] = -2;
+  }
+
   // cards: draw directly on a full redraw, flip when a digit changes
   int8_t d[4] = {-1, -1, -1, -1};
   if (m.now) { d[0] = lt.tm_hour / 10; d[1] = lt.tm_hour % 10; d[2] = lt.tm_min / 10; d[3] = lt.tm_min % 10; }
-  if (flip.active) flipStep();
+  if (envShown) {}                                             // cards are hidden: catch up when they return
+  else if (flip.active) flipStep();
   else if (memcmp(d, shownD, 4) != 0) {
     bool first = shownD[0] == -2;
     flip.ch[0] = d[0] != shownD[0] || d[1] != shownD[1];
@@ -598,6 +641,40 @@ static void drawHome(const UiModel& m, bool force) {
   }
 }
 
+// ---- alarm-set screen: the two cards show the alarm being edited, a bar marks the field ----
+static int8_t setShown[4] = {-2, -2, -2, -2};
+static int8_t setFieldShown = -1;
+
+static void drawAlarmSet(const UiModel& m, bool force) {
+  if (force) {
+    renderRect(0, 0, 480, 320, [](int x, int y) { return colonLayer(x, y, hBackground(x, y)); });
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextColor(C_ORANGE);
+    tft.drawString("SET ALARM", 14, 4, 4);
+    for (int i = 0; i < 4; i++) setShown[i] = -2;
+    setFieldShown = -1;
+    nBtns = 0;                                                  // knob only, no touch targets
+  }
+  int8_t d[4] = {(int8_t)(m.setHour / 10), (int8_t)(m.setHour % 10), (int8_t)(m.setMinute / 10), (int8_t)(m.setMinute % 10)};
+  if (d[0] != setShown[0] || d[1] != setShown[1]) drawCard(0, d);
+  if (d[2] != setShown[2] || d[3] != setShown[3]) drawCard(1, d);
+  memcpy(setShown, d, 4);
+  if (m.setField != setFieldShown) {
+    setFieldShown = m.setField;
+    const int bx = H_CARD_X[m.setField ? 1 : 0];
+    renderRect(0, H_BOTTOM_Y, 480, 320 - H_BOTTOM_Y, [bx](int x, int y) {
+      RGB c = hBackground(x, y);
+      float s = sdRoundRect(x + 0.5f, y + 0.5f, bx + 20, H_BOTTOM_Y + 4, H_CARD_W - 40, 7, 3.5f);
+      return s <= 0.5f ? mix(c, RGB{244, 162, 89}, clamp01(0.5f - s)) : c;
+    });
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(tft.color565(200, 200, 200));
+    tft.drawString(m.setField ? "Turn: minutes    Press: hours" : "Turn: hours    Press: minutes", 240, 278, 4);
+    tft.setTextColor(tft.color565(150, 150, 150));
+    tft.drawString("Double-click: save", 240, 306, 2);
+  }
+}
+
 static void drawLockPrompt(const UiModel& m) {
   tft.fillScreen(C_BG);
   nBtns = 0;
@@ -619,8 +696,8 @@ void uiRender(const UiModel& m) {
   bool force = fullRedraw;
   fullRedraw = false;
   switch (screen) {
-    case SCR_SETTINGS: if (force) drawSettings(false); break;
-    case SCR_SETUP:    if (force) drawSettings(true); break;
+    case SCR_SETTINGS: if (force) drawSettings(); break;
+    case SCR_ALARM_SET: drawAlarmSet(m, force); break;
     case SCR_LOCK_PROMPT: if (force) drawLockPrompt(m); break;
     default:           drawHome(m, force); break;
   }

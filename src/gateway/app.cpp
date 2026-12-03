@@ -39,6 +39,12 @@ static const char* uiMessage = nullptr;
 // inputs
 static uint32_t btnDownMs = 0;          // 0 = not pressed
 static uint32_t knobBtnDownMs = 0;
+static uint32_t knobClickAtMs = 0;      // a knob click waiting to see whether a second one follows (double click)
+
+// alarm-set mode (knob): press = enter / switch hour<->minute, turn = change, double click = save
+static int8_t setHour = 7, setMinute = 0, setField = 0;
+static uint32_t setTouchedMs = 0;       // last knob input in alarm-set mode, for the timeout
+static time_t demoWake = 0;             // serial 'A': one-shot wake in 2 min (demo), not saved
 static bool prevTray = false;
 
 // AI / label bookkeeping
@@ -127,6 +133,7 @@ static void endNight(UnlockReason why) {
   }
   P.wakeAt = 0;
   P.phoneLocked = 0;
+  demoWake = 0;
   probeActive = awaitingAwakeTap = false;
   label = WC_UNKNOWN;
   bedAt = 0;
@@ -161,27 +168,70 @@ float wakeRelMinutes(time_t t) {
   return (float)((double)t - (double)ref) / 60.0f;
 }
 
+// ---------- alarm-set mode ----------
+// Only before the alarm goes off: once it rings, moving it would be a way out of getting up.
+static bool alarmEditable() { return st() == ST_IDLE || st() == ST_NAG || st() == ST_LOCKED || st() == ST_SLEEPING; }
+
+static void enterAlarmSet(uint32_t ms) {
+  if (!alarmEditable()) { buzzer(BZ_ERR); return; }
+  setHour = gSettings.wakeHour;
+  setMinute = gSettings.wakeMinute;
+  setField = 0;
+  setTouchedMs = ms;
+  uiShow(SCR_ALARM_SET);
+  buzzer(BZ_CLICK);
+}
+
+static void saveAlarm() {
+  gSettings.wakeHour = setHour;
+  gSettings.wakeMinute = setMinute;
+  settingsSave();
+  demoWake = 0;
+  char note[24];
+  snprintf(note, sizeof(note), "alarm %02d:%02d", setHour, setMinute);
+  if (timeValid() && (st() == ST_NAG || st() == ST_LOCKED || st() == ST_SLEEPING)) {
+    time_t now = nowUtc(), w = nextWake(now);
+    if (w > now + 60 && w - now <= 16 * 3600) { P.wakeAt = (uint32_t)w; persist(); }   // tonight's wake too
+  }
+  postEvent("settings", note);
+  Serial.printf("[APP] %s\n", note);
+  buzzer(BZ_OK);
+  uiShow(SCR_HOME);
+}
+
+static void knobClick(bool dbl, uint32_t ms) {
+  switch (uiScreen()) {
+    case SCR_HOME: enterAlarmSet(ms); break;
+    case SCR_ALARM_SET:
+      setTouchedMs = ms;
+      if (dbl) saveAlarm();
+      else { setField ^= 1; buzzer(BZ_CLICK); }
+      break;
+    case SCR_SETTINGS: uiKnobPress(); buzzer(BZ_CLICK); break;
+    default: break;
+  }
+}
+
 // ---------- inputs ----------
 static void handleInputs(UiAction& tapped) {
   InputEv e;
   while (xQueueReceive(gInputQ, &e, 0) == pdTRUE) {
     switch (e.kind) {
-      case IN_KNOB:
-        if (uiScreen() == SCR_SETTINGS || uiScreen() == SCR_SETUP) { uiKnob(e.delta); break; }
-        if (!timeValid()) break;
-        if (st() == ST_IDLE) nudgeNextWake(nowUtc(), e.delta * KNOB_STEP_MIN);
-        else if (st() == ST_NAG || st() == ST_LOCKED || st() == ST_SLEEPING) {
-          long w = (long)P.wakeAt + e.delta * KNOB_STEP_MIN * 60;
-          if (w > (long)nowUtc() + 60) { P.wakeAt = (uint32_t)w; persist(); }
+      case IN_KNOB:                                            // turning does nothing on the clock screen
+        if (uiScreen() == SCR_SETTINGS) { uiKnob(e.delta); buzzer(BZ_CLICK); }
+        else if (uiScreen() == SCR_ALARM_SET) {
+          if (setField == 0) setHour = (setHour + e.delta + 24) % 24;
+          else setMinute = (setMinute + e.delta + 60) % 60;
+          setTouchedMs = millis();
+          buzzer(BZ_CLICK);
         }
-        buzzer(BZ_CLICK);
         break;
       case IN_KNOB_DOWN: knobBtnDownMs = e.ms; break;
       case IN_KNOB_UP:
-        if (knobBtnDownMs && e.ms - knobBtnDownMs > 30) {
-          if (uiScreen() == SCR_SETTINGS || uiScreen() == SCR_SETUP) uiKnobPress();
-          else if (uiScreen() == SCR_HOME) uiShow(SCR_SETTINGS);
-          buzzer(BZ_CLICK);
+        if (knobBtnDownMs && e.ms - knobBtnDownMs > 30) {      // a click: wait DOUBLE_CLICK_MS for a second one
+          uint32_t t = millis();                               // millis(), like tick(): e.ms is the tick clock
+          if (knobClickAtMs && t - knobClickAtMs <= DOUBLE_CLICK_MS) { knobClickAtMs = 0; knobClick(true, t); }
+          else knobClickAtMs = t ? t : 1;
         }
         knobBtnDownMs = 0;
         break;
@@ -208,14 +258,14 @@ void appCommand(char c) { pendingCmd = c; }
 
 static void runCommand(char c) {
   time_t now = timeValid() ? nowUtc() : 0;
-  if (c == 't') { Serial.println("[APP] touch calibration"); uiCalibrate(); uiShow(settingsValid() ? SCR_HOME : SCR_SETUP); }
+  if (c == 't') { Serial.println("[APP] touch calibration"); uiCalibrate(); uiShow(SCR_HOME); }
   else if (c == 'v') { Serial.println("[APP] servo release test"); servoRelease(); }
   else if (c == 'b') { Serial.println("[APP] buzzer test"); buzzer(BZ_ALARM); }
   else if (c == 'A' && now) {
     time_t w = now + 120;
     if (st() == ST_IDLE) {
-      bool r; nudgeNextWake(now, (int)((w - nextWake(now, &r)) / 60));
-      Serial.println("[APP] demo: next wake moved to ~2 min from now (only if within 12 h of the schedule)");
+      demoWake = w;
+      Serial.println("[APP] demo: next wake in 2 min (once; the saved alarm is unchanged)");
     } else if (st() == ST_NAG || st() == ST_LOCKED || st() == ST_SLEEPING) {
       P.wakeAt = (uint32_t)w; persist();
       Serial.println("[APP] demo: tonight's wake moved to 2 min from now");
@@ -238,6 +288,9 @@ static void tick() {
   if (pendingCmd) { char c = pendingCmd; pendingCmd = 0; runCommand(c); }
   UiAction tap = uiPollTouch();
   handleInputs(tap);
+  if (knobClickAtMs && ms - knobClickAtMs > DOUBLE_CLICK_MS) { knobClickAtMs = 0; knobClick(false, ms); }
+  if (uiScreen() == SCR_ALARM_SET && (!alarmEditable() || ms - setTouchedMs > ALARM_SET_TIMEOUT_MS))
+    uiShow(SCR_HOME);                                        // left alone, or the alarm went off: nothing saved
 
   // ---- settings / calibration actions ----
   if (tap == UA_TOUCH_CAL) { uiCalibrate(); uiShow(SCR_SETTINGS); }
@@ -290,8 +343,8 @@ static void tick() {
   // ---- lock prompt (tray down before bedtime) ----
   if (uiScreen() == SCR_LOCK_PROMPT) {
     if (tap == UA_LOCK_NOW && now) {
-      bool ring; time_t w = nextWake(now, &ring);
-      startNight(w, ring, true);
+      time_t w = demoWake > now ? demoWake : nextWake(now);
+      startNight(w, true, true);
       setState(ST_LOCKED);
       uiShow(SCR_HOME);
     } else if (tap == UA_EJECT || !tray) {
@@ -344,12 +397,12 @@ static void tick() {
   // ---- state machine ----
   AppState s = st();
   time_t idleWake = 0;
-  bool idleRing = true;
-  if (now && settingsValid()) idleWake = nextWake(now, &idleRing);
+  const bool idleRing = true;                               // one alarm, always with sound
+  if (now) idleWake = demoWake > now ? demoWake : nextWake(now);
 
   switch (s) {
     case ST_IDLE: {
-      if (!now || !settingsValid() || uiScreen() != SCR_HOME) break;
+      if (!now || uiScreen() != SCR_HOME) break;
       time_t nagStart = idleWake - (time_t)(gSettings.sleepGoalMin + NAG_MARGIN_MIN) * 60;
       bool inWindow = now >= nagStart && now < idleWake;
       if (!prevTray && tray && !releasePending) {
@@ -459,7 +512,6 @@ static void tick() {
   model.now = now;
   model.state = st();
   model.wake = ref;
-  model.ringDay = (st() == ST_IDLE) ? idleRing : P.ringDay;
   model.upMin = P.upSec / 60.0f;
   model.holdFrac = holdFrac;
   model.alarmFlash = ringing && ((ms / 500) % 2 == 0);
@@ -475,6 +527,10 @@ static void tick() {
   model.cloud = gCloudOk;
   model.phoneLocked = P.phoneLocked && lockedState(st());
   model.message = uiMessage;
+  lockState(); model.tempC = gSens.tempC; model.hum = gSens.hum; model.lux = gSens.lux; unlockState();
+  model.setHour = setHour;
+  model.setMinute = setMinute;
+  model.setField = setField;
   uiRender(model);
 }
 
@@ -494,7 +550,7 @@ void appBegin() {
 
 void TaskApp(void*) {
   uiBegin();                                                 // no forced touch calibration: defaults until 't' / Settings -> Touch cal
-  uiShow(settingsValid() ? SCR_HOME : SCR_SETUP);           // first boot: the week must be set
+  uiShow(SCR_HOME);                                         // first boot: alarm 07:00 until set with the knob
   TickType_t last = xTaskGetTickCount();
   for (;;) {
     vTaskDelayUntil(&last, pdMS_TO_TICKS(20));
