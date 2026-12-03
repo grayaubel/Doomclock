@@ -57,7 +57,6 @@ static uint32_t ringPhaseStartMs = 0;
 
 // data mode
 static WakeClass label = WC_UNKNOWN;
-static time_t bedAt = 0;
 static bool awaitingAwakeTap = false;
 static bool probeActive = false;
 static uint32_t probeDeadlineMs = 0, nextProbeMs = 0;
@@ -136,7 +135,6 @@ static void endNight(UnlockReason why) {
   demoWake = 0;
   probeActive = awaitingAwakeTap = false;
   label = WC_UNKNOWN;
-  bedAt = 0;
   setState(ST_IDLE);
   persist();
 }
@@ -303,9 +301,9 @@ static void tick() {
 
   // ---- data-mode labels from taps / button ----
   if (gSettings.dataMode) {
-    if (tap == UA_BED) { bedAt = now; labelEvent("BED", WC_AWAKE_IN_BED); buzzer(BZ_OK); }
-    if (bedAt && label == WC_AWAKE_IN_BED && now && now - bedAt >= 30 * 60 && (st() == ST_LOCKED || st() == ST_SLEEPING || st() == ST_IDLE || st() == ST_NAG))
-      labelEvent("ASLEEP_ASSUMED", WC_ASLEEP);                // lights out + 30 min
+    // lights out = ASLEEP at once, only assumed (same as the logger since Dec 2026): when sleep really starts
+    // comes from the Apple Watch at training time (tools/ai/train.py). I'M AWAKE while still awake = probes.
+    if (tap == UA_BED) { labelEvent("BED", WC_ASLEEP); buzzer(BZ_OK); }
     if (tap == UA_AWAKE) {
       labelEvent("AWAKE", WC_AWAKE_IN_BED);
       awaitingAwakeTap = false;

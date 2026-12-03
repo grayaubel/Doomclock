@@ -44,5 +44,12 @@ bool Mpu6050::read(Raw& o) {
   o.ax = be16(0);  o.ay = be16(2);  o.az = be16(4);
   o.temp = be16(6);
   o.gx = be16(8);  o.gy = be16(10); o.gz = be16(12);
+  // A corrupted transfer over the long bed wires can still "succeed" with zeros (seen on 2-3 Dec 2026: about
+  // one read in 3000, each a fake 1 g step). A real reading never has all three axes at exactly 0 (gravity on
+  // the accel, bias + noise on the gyro) nor a gyro pinned at full scale on a mattress: drop it like a failed
+  // read, so it only lowers imu_n.
+  bool accZero = !o.ax && !o.ay && !o.az, gyroZero = !o.gx && !o.gy && !o.gz;
+  auto pinned = [](int16_t v) { return v == 32767 || v == -32768; };
+  if (accZero || gyroZero || pinned(o.gx) || pinned(o.gy) || pinned(o.gz)) return false;
   return true;
 }

@@ -58,6 +58,15 @@ size_t buildRecord(char* out, size_t cap, const char* action, const char* note, 
   float rel = app.wakeRelMin;
   if (withBed && bed.have && bed.windowEnd && app.nextWake) rel = (float)((double)bed.windowEnd - (double)app.nextWake) / 60.0f;
   j.num("wake_rel_min", rel, 1);
+  char hm[8];                                       // the dashboard's alarm card reads these two
+  snprintf(hm, sizeof(hm), "%02d:%02d", gSettings.wakeHour, gSettings.wakeMinute);
+  j.str("alarm_time", hm);                          // the saved alarm (every day)
+  if (app.nextWake) {                               // this night's wake (differs after serial 'A' demo)
+    struct tm lt;
+    localtime_r(&app.nextWake, &lt);
+    snprintf(hm, sizeof(hm), "%02d:%02d", lt.tm_hour, lt.tm_min);
+    j.str("wake_time", hm);
+  }
   if (app.state == ST_UP || app.upMin > 0) j.num("up_min", app.upMin, 1);
 
   bool fresh = bed.have && (millis() - bed.rxMs) < BED_FRESH_MS;

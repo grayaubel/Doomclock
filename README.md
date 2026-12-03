@@ -73,7 +73,7 @@ UP_PENDING --ไม่กลับมา 30 นาที หรือดับ�
 
 **ไฟ LED บนบอร์ด:** ระหว่างคืนกระพริบสั้นๆ ทุกครั้งที่บันทึกข้อมูลหนึ่งแถว ช่วง IDLE (กลางวัน) ไม่กระพริบ ถ้ากระพริบเร็วตลอดแปลว่า mount LittleFS ไม่ได้
 
-**เทรน:** `python3 tools/ai/train.py ~/Downloads/night_*.csv` (ไฟล์ที่โหลดจาก Discord) ต้องมีข้อมูลอย่างน้อย 3 คืน หรือเปิด `docs/ML/train_sleep_model.ipynb` คืนใหม่ใช้ label ตามลำดับ ปุ่มที่กดจริง > Apple Watch (`--labels`) > เริ่มบันทึกจนนาฬิกาบอกหลับ = ตื่นบนเตียง > ตัดทิ้ง
+**เทรน:** วางไฟล์จาก Discord ใน `docs/ML/data/raw-with-smart-watch/` แล้วเปิด `docs/ML/train_sleep_model.ipynb` หรือรันคำสั่งใน `tools/ai/MODEL_NOTES.md` (หัวข้อ "เทรนซ้ำ") ต้องมีอย่างน้อย 3 คืน label ใช้ลำดับ ปุ่มที่กดจริง > Apple Watch (`--labels`) > เริ่มบันทึกจนนาฬิกาบอกหลับ และนาฬิกาบอกตื่นจนกดค้างลุก = ตื่นบนเตียง > ตัดทิ้ง
 
 **NETPIE:** ให้สร้าง device ใหม่สำหรับ logger แล้วใส่ `LOGGER_MQTT_CLIENT_ID/TOKEN/SECRET` ใน `include/secrets.h` (ดูตัวอย่างใน `secrets.example.h`) ถ้าไม่ใส่ logger จะบันทึกลง flash แล้วส่ง Discord อย่างเดียว และใช้ Wi-Fi แค่ตั้งเวลา NTP
 
@@ -237,17 +237,12 @@ openssl s_client -showcerts -connect discord.com:443 </dev/null
 
 ## AI
 
-`ai_model.h` ที่มากับ repo ยังไม่ได้เทรน ระหว่างนี้ใช้กฎง่าย ๆ แทนไปก่อน (dashboard จะขึ้น `ai_src = placeholder`) ซึ่งตามเกณฑ์วิชาไม่นับเป็น AI
+`ai_model.h` ตอนนี้เป็นโมเดลชั่วคราว (logistic regression, 6 ฟีเจอร์จาก accel) เทรนจาก 2 คืนของผู้ใช้กับ label จาก Apple Watch ยังไม่ได้ประเมินเต็มรูปแบบ (ต้อง 3 คืน) รายละเอียดและผลอยู่ใน `tools/ai/MODEL_NOTES.md` ส่วน UP ยังมาจาก ToF (`bedLooksEmpty` ใน `ai.cpp`)
 
 **ขั้นตอนเทรน:**
-1. เก็บข้อมูลด้วยโหมดเก็บข้อมูลหลายคืน จากผู้นอนหลายคน
-2. Export จาก NETPIE: Device `gateway` → Feed → Export ได้ไฟล์ CSV
-3. ติดตั้งและรัน:
-   ```
-   pip install -r tools/ai/requirements.txt
-   python3 tools/ai/test_parity.py            # เช็กว่า feature ใน Python ตรงกับบน ESP32
-   python3 tools/ai/train.py data/*.csv       # (+ --labels ไฟล์จดเวลาด้วยมือ ถ้ามี)
-   ```
+1. เก็บข้อมูลด้วย logger (`pio run -e logger`) อย่างน้อย 3 คืน ใส่ Apple Watch ทุกคืน
+2. ไฟล์คืนจาก Discord ไว้ใน `docs/ML/data/raw-with-smart-watch/` และ export Apple Health แล้วแปลงด้วย `tools/ai/apple_sleep.py`
+3. ติดตั้งแล้วรันตามหัวข้อ "เทรนซ้ำ" ใน `tools/ai/MODEL_NOTES.md` (`pip install -r tools/ai/requirements.txt` ครั้งแรก)
 4. Script จะพิมพ์ accuracy แบบ leave-one-night-out (ทดสอบกับคืนที่โมเดลไม่เคยเห็น) ใช้เป็น metric ในรายงานได้ แล้วเขียนทับ `src/gateway/ai_model.h`
 5. upload gateway ใหม่ dashboard จะขึ้น `ai_src = model`
 
