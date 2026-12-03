@@ -8,7 +8,8 @@ Every file is one night / session.
 
 Labels, per night (docs/ML/data/nights.csv says which scheme; a night that is not listed is "reference"):
   reference  real button press > --labels file (Apple Watch) > start of the recording until the watch first says
-             asleep = AWAKE_IN_BED, see onset_labels() > dropped. The ASLEEP the logger sets by itself (BED, 30 min
+             asleep, and the watch's last asleep until the hold (UP) = AWAKE_IN_BED, see onset_labels() and
+             morning_labels() > dropped. The ASLEEP the logger sets by itself (BED, 30 min
              rule of older firmware, missed probe) is not a press and never counts; see button_labels().
   session    nights recorded before there was any reference: assumed from the time in the file, see session_labels().
 Nights with a reference are the test set; session nights only add training data (drop them with --no-session).
@@ -114,6 +115,30 @@ def raw_rows(df):
     return df[["t", "bed_jerk_max_mg", "bed_tilt_x", "bed_tilt_y"]].values.astype(float)
 
 
+def clean_imu_glitches(d):
+    """Windows holding a corrupted IMU read (an all-zero I2C read, night of 2 Dec 2026): a fake ~0.5-2.5 g step in
+    and back, with the gyro at its bias (zero read) or at full scale, and only the 2-8 "moving" samples the step
+    itself makes. Real movement this hard always turns the gyro and moves many samples. The true jerk_max of such a
+    window is unknown: it becomes the night's quiet level, or its typical movement level if the window moved too.
+    Returns (cleaned copy, number of windows). The driver drops these reads since then (src/node/mpu6050.cpp)."""
+    need = ["bed_jerk_max_mg", "bed_acc_dev_max_mg", "bed_gyro_max_cdps", "bed_move_count"]
+    if any(c not in d.columns for c in need):
+        return d, 0
+    num = {c: pd.to_numeric(d[c], errors="coerce") for c in need}
+    g = num["bed_gyro_max_cdps"]
+    bad = ((num["bed_jerk_max_mg"] >= 400) & (num["bed_acc_dev_max_mg"] >= 400) & (num["bed_move_count"] <= 10) &
+           ((g < 1000) | (g >= 24000))).values
+    if not bad.any():
+        return d, 0
+    d = d.copy()
+    d["bed_jerk_max_mg"] = num["bed_jerk_max_mg"].astype(float)
+    j, mc = num["bed_jerk_max_mg"].values, num["bed_move_count"].values
+    quiet = np.nanmedian(j[~bad]) if (~bad).any() else 6.0
+    moving = j[~bad & (mc > 3)]
+    d.loc[bad, "bed_jerk_max_mg"] = np.where(mc[bad] > 3, np.nanmedian(moving) if len(moving) else quiet, quiet)
+    return d, int(bad.sum())
+
+
 def session_labels(t, a, tail_awake_min):
     """min 0..skip was removed already; ..awake = AWAKE; ..drop unknown; then ASLEEP until tail_drop before
     the end; unknown until tail_awake before the end; the rest AWAKE (0 = the end is not known to be awake)."""
@@ -190,6 +215,25 @@ def onset_labels(df, watch, max_min):
     if used:
         y[:hit[0]] = 1
     return y, onset, used
+
+
+def morning_labels(df, watch, button, max_min):
+    """The watch's last asleep until the hold (UP) that follows it = AWAKE_IN_BED: awake, still in bed. The watch
+    writes nothing after the final wake, so without this the morning, where the clock has to work, has no awake
+    labels. Not used when there is no hold after the last sleep, or the gap is longer than max_min (the watch may
+    have been taken off). Returns (labels, minutes)."""
+    y = np.full(len(df), -1)
+    t, hit = df["t"].values.astype(float), np.where(watch == 0)[0]
+    if len(hit) == 0:
+        return y, float("nan")
+    last = hit[-1]
+    up = np.where((button == 2) & (np.arange(len(df)) > last))[0]
+    if len(up) == 0:
+        return y, float("nan")
+    gap = (t[up[0]] - t[last]) / 60
+    if 0 < gap <= max_min:
+        y[last + 1:up[0]] = 1
+    return y, gap
 
 
 def drop_boundaries(t, y):
@@ -371,10 +415,12 @@ def load_nights(a):
         scheme = info.get("scheme", "reference")
         if scheme == "session" and a.no_session:
             continue
-        d = df[df["src"] == src].reset_index(drop=True)
+        d, glitches = clean_imu_glitches(df[df["src"] == src].reset_index(drop=True))
         button = button_labels(d)                             # these need the whole file, so before the trim
         watch = labels_from_intervals(d, a.labels)
         onset, onset_min, onset_used = onset_labels(d, watch, a.onset_max_min)
+        morning, morning_min = morning_labels(d, watch, button, a.onset_max_min)
+        onset = np.where(onset >= 0, onset, morning)              # both are "awake around the watch's sleep"
         keep = (d["t"] >= d["t"].iloc[0] + a.skip_min * 60).values                  # getting into bed
         d, button, watch, onset = d[keep].reset_index(drop=True), button[keep], watch[keep], onset[keep]
         if d.empty:
@@ -389,7 +435,8 @@ def load_nights(a):
         y[y == 2] = -1                                        # UP is decided by the ToF, not by the model
         rows = raw_rows(d)
         nights.append({"name": src, "scheme": scheme, "t": t, "y": y, "rows": rows, "X": features_of(rows),
-                       "button": button, "watch": watch, "onset": onset, "onset_min": onset_min, "onset_used": onset_used,
+                       "button": button, "watch": watch, "onset": onset, "onset_min": onset_min, "onset_used": onset_used, "morning_min": morning_min,
+                       "glitches": glitches,
                        "cold": cold_starts(rows, y, rng)})
     return nights
 
@@ -403,7 +450,8 @@ def label_report(nights):
         out.append({"night": n["name"], "scheme": n["scheme"], "asleep_min": mins(n["y"] == 0),
                     "awake_min": mins(n["y"] == 1), "unused_min": mins(n["y"] < 0),
                     "button_awake_min": mins(b == 1), "button_up_min": mins(b == 2),
-                    "watch_onset_min": round(n["onset_min"], 1),
+                    "imu_glitch_windows": n["glitches"], "watch_onset_min": round(n["onset_min"], 1),
+                    "watch_wake_to_up_min": round(n["morning_min"], 1),
                     "onset_awake_min": mins((n["onset"] == 1) & (b < 0) & (w < 0)) if n["scheme"] == "reference" else 0.0,
                     "watch_min": mins(w >= 0), "watch_asleep_but_button_awake_min": mins(both & (w == 0))})
     return pd.DataFrame(out)
@@ -418,10 +466,13 @@ def arg_parser():
     ap.add_argument("--no-session", action="store_true", help="leave the nights without a reference out completely")
     ap.add_argument("--skip-min", type=float, default=3, help="drop the first N min (and keep them out of the history)")
     ap.add_argument("--onset-max-min", type=float, default=90,
-                    help="lights out -> first watch sleep counts as awake only if it is at most this long")
+                    help="lights out -> first watch sleep, and last watch sleep -> hold (UP), count as awake only if at "
+                         "most this long")
     ap.add_argument("--awake-min", type=float, default=10, help="session nights only, like the next two")
     ap.add_argument("--drop-min", type=float, default=40)
     ap.add_argument("--tail-drop-min", type=float, default=20)
+    ap.add_argument("--unevaluated", action="store_true",
+                    help="with only 2 labelled nights: export a model anyway (no leave-one-night-out score)")
     ap.add_argument("--out", default=os.path.join(HERE, "..", "..", "src", "gateway", "ai_model.h"))
     ap.add_argument("--metrics", default=os.path.join(HERE, "metrics.json"))
     return ap
@@ -512,7 +563,18 @@ def main():
             print(f"WARNING {n['name']}: the watch first says asleep {n['onset_min']:.0f} min after the start; watch put on "
                   "late? That gap is not counted as awake (--onset-max-min)")
     if not can_evaluate(nights):
-        raise SystemExit("not enough labelled nights: need at least 3, with both classes left whichever one is held out")
+        if not (a.unevaluated and len(nights) >= 2 and trainable(nights, list(range(len(nights))))):
+            raise SystemExit("not enough labelled nights: need at least 3, with both classes left whichever one is "
+                             "held out (--unevaluated exports a model from 2 nights anyway, without any score)")
+        ids = list(range(len(nights)))
+        model, thr = fit_on(nights, ids), pick_threshold(nights, ids)
+        info = (f"logistic regression, {sum(int((n['y'] >= 0).sum()) for n in nights)} windows, {len(nights)} nights, "
+                f"trained {datetime.now(TZ).strftime('%Y-%m-%d %H:%M')}, NOT EVALUATED (fewer than 3 nights)")
+        export_header(model, thr, a.out, info)
+        with open(a.metrics, "w") as f:
+            json.dump({"info": info, "nights": {n["name"]: n["scheme"] for n in nights}, "threshold": thr}, f, indent=2)
+        print(f"\nNOT EVALUATED: {info}\nthreshold {thr:.3f}; wrote {os.path.relpath(a.out)} — retrain with 3+ nights")
+        return
     summary, rows, models = compare(nights)
     kind = "reference nights" if any(nights[r["_i"]]["scheme"] == "reference" for r in rows) else \
         "ASSUMED labels (no reference night yet), so this measures agreement with the assumption"
