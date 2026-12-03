@@ -1,6 +1,7 @@
 // labels.cpp — ground-truth labels from ONE bedside button, with buzzer probes.
 // Short press means "I'm in bed and awake", what it does depends on the state:
-//   IDLE        = BED: lights out -> AWAKE_IN_BED; no press for 30 min -> ASLEEP (assumed)
+//   IDLE        = BED: lights out -> ASLEEP at once (assumed, proves nothing: the real sleep onset comes
+//                 from the watch, see tools/ai/train.py). Press again while still awake for AWAKE + probes
 //   RECORDING   = AWAKE: -> AWAKE_IN_BED, then a soft probe every 4 min: press within 30 s or
 //                 it becomes ASLEEP (PROBE_MISS). During a probe the press is the answer (PROBE_OK).
 //   UP_PENDING  = BACK_IN_BED -> AWAKE_IN_BED + probes
@@ -62,7 +63,6 @@ static SemaphoreHandle_t mx;
 static Label label = LB_UNKNOWN;
 static bool probesOn = false, probeActive = false;
 static uint32_t nextProbeMs = 0, probeDeadlineMs = 0;
-static time_t bedAt = 0;                      // BED pressed (start of the night), for the 30 min rule
 static bool ringing = false;
 static uint32_t ringStartMs = 0;
 static int lastAlarmYday = -1;
@@ -178,7 +178,7 @@ static void sessionEnd(const char* why) {
 
 void sessionRestore() {                            // after storageBegin()
   Sess s = (Sess)prefs.getUChar("sess", SS_IDLE);
-  String path = prefs.getString("spath", "");
+  String path = prefs.isKey("spath") ? prefs.getString("spath", "") : String();
   if (s == SS_IDLE || path.length() == 0) { sess = SS_IDLE; return; }
   storageResumeSession(path.c_str());
   sess = s;
@@ -323,8 +323,8 @@ void TaskUi(void*) {
         if (sess == SS_IDLE && ringing) { stopAlarm(); note("ALARM_OFF"); break; }   // no night running
         if (sess == SS_IDLE) {                                   // first press of the night = lights out
           sessionStart(now);
-          probesOn = false; probeActive = false; bedAt = now ? now : 1;
-          setLabel(LB_AWAKE_IN_BED, "BED");
+          probesOn = false; probeActive = false;
+          setLabel(LB_ASLEEP, "BED");
           BUZZ(P_BED);
           break;
         }
@@ -337,14 +337,13 @@ void TaskUi(void*) {
           probeActive = false;
           note("PROBE_OK");
         } else setLabel(LB_AWAKE_IN_BED, "AWAKE");
-        bedAt = 0;
         probesOn = true;
         nextProbeMs = ms + PROBE_INTERVAL_S * 1000UL;
         BUZZ(P_AWAKE);
         break;
       case PR_HOLD:                                              // UP
         stopAlarm();
-        probesOn = probeActive = false; bedAt = 0;
+        probesOn = probeActive = false;
         if (sess != SS_IDLE) { setSess(SS_UP_PENDING); upAtMs = ms; prefs.putUInt("upat", (uint32_t)now); }
         setLabel(LB_UP, "UP");
         BUZZ(P_UP);
@@ -358,13 +357,6 @@ void TaskUi(void*) {
       endRequested = false;
       if (sess != SS_IDLE) sessionEnd("NIGHT_END_MANUAL");
       else Serial.println("[NIGHT] no night running (IDLE) — short press to start one first, nothing to send");
-    }
-
-    // lights out + 30 min with no other button -> asleep (assumed)
-    if (bedAt && currentLabel(nullptr) == LB_AWAKE_IN_BED &&
-        ((now && bedAt > 1 && now - bedAt >= ASLEEP_AFTER_BED_MIN * 60) )) {
-      bedAt = 0;
-      setLabel(LB_ASLEEP, "ASLEEP_ASSUMED");
     }
 
     // probes while awake in bed

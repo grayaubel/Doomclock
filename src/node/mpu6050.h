@@ -12,6 +12,7 @@ class Mpu6050 {
   static constexpr uint8_t REG_CONFIG       = 0x1A;
   static constexpr uint8_t REG_GYRO_CONFIG  = 0x1B;
   static constexpr uint8_t REG_ACCEL_CONFIG = 0x1C;
+  static constexpr uint8_t REG_ACCEL_CONFIG2 = 0x1D;  // MPU6500 family only
   static constexpr uint8_t REG_ACCEL_XOUT_H = 0x3B;   // 14 bytes: accel xyz, temp, gyro xyz
   static constexpr uint8_t REG_PWR_MGMT_1   = 0x6B;
   static constexpr uint8_t REG_WHO_AM_I     = 0x75;

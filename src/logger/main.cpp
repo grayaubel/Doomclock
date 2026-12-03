@@ -3,7 +3,7 @@
  *
  * One ESP32 DevKit V1 in a bedside box records labelled sleep data for training the AI:
  *   bed:  MPU6050 on the mattress (under the sheet, at the torso) + VL53L0X above the bed,
- *         both on a 1-2 m cable (own I2C bus, 100 kHz)
+ *         both on a 1-2 m cable (own I2C bus, 50 kHz)
  *   box:  BH1750 (room light), DS3231 (time without Wi-Fi), passive buzzer,
  *         one button (short = in bed / awake, hold = UP)
  *   out:  /night_YYYYMMDD_HHMM.csv in the ESP32's flash (LittleFS), one file per night, sent whole

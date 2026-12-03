@@ -5,12 +5,12 @@
 // Box bus (short wires, 400 kHz): BH1750 0x23, DS3231 0x68
 #define PIN_SDA            21
 #define PIN_SCL            22
-// Bed bus (1-2 m cable, 100 kHz): MPU6050 0x68, VL53L0X 0x29.
+// Bed bus (1-2 m cable, 50 kHz): MPU6050 0x68, VL53L0X 0x29.
 // A separate bus keeps the long cable away from the box sensors and avoids the
 // MPU6050 / DS3231 address clash (both 0x68).
 #define PIN_BED_SDA        32
 #define PIN_BED_SCL        33
-#define BED_I2C_HZ         100000
+#define BED_I2C_HZ         50000  // was 100000: reads timed out (error 263) over the jumpers
 #define PIN_BUZZER         13     // passive buzzer (LEDC)
 // Buzzer loudness = PWM duty out of 1023 (512 = loudest). Raise if you can't hear it (e.g. with a
 // 220-330 ohm series resistor). Serial "b" plays every sound at these levels.
@@ -28,7 +28,6 @@
 #define MOVE_GYRO_DPS      3.0f
 
 // ---------------- labelling (same rules as the gateway's data mode) ----------------
-#define ASLEEP_AFTER_BED_MIN 30   // BED pressed and nothing else for 30 min -> ASLEEP (assumed)
 #define PROBE_INTERVAL_S   240    // after AWAKE, ask again every 4 min ...
 #define PROBE_WINDOW_S     30     // ... 30 s to press AWAKE, otherwise ASLEEP
 #define ALARM_ENABLE       0      // 1 = buzzer rings at the wake time until pressed. 0: phone alarm instead (W still sets wake_rel_min)

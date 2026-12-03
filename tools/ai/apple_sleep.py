@@ -3,7 +3,7 @@
 On the iPhone: Health -> profile picture (top right) -> Export All Health Data -> AirDrop export.zip to the Mac.
 
     python3 tools/ai/apple_sleep.py ~/Downloads/export.zip --from 2026-11-29 --out tools/ai/data/watch_labels.csv
-    python3 tools/ai/train.py tools/ai/data/night_*.csv --labels tools/ai/data/watch_labels.csv --labels-priority file ...
+    python3 tools/ai/train.py tools/ai/data/night_*.csv --labels tools/ai/data/watch_labels.csv
 
 Sleep stages -> classes used by the model:
     Awake                                   -> AWAKE_IN_BED

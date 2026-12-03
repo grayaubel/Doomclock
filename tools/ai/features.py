@@ -1,23 +1,14 @@
 """Python mirror of src/gateway/ai_features.c — keep the two identical (test_parity.py checks it)."""
 import math
 
-AIF_N = 11
-AIF_HIST = 40
+AIF_N = 6
+AIF_HIST = 90                 # 15 min of 10 s windows
 AIF_GAP_RESET_S = 120.0
-AIF_ACTIVE_MOVES = 3.0
+AIF_ACTIVE_JERK_MG = 30.0     # noise floor of jerk_max is about 16 mg
+AIF_SHORT_S = 300.0
+AIF_LONG_S = 900.0
 
-FEATURE_NAMES = [
-    "jerk_mg", "move_count", "gyro_dps", "moves_1min", "moves_5min", "min_since_move",
-    "tof_valid_frac", "tof_mm", "tof_std_mm", "lux_log", "wake_rel_min",
-]
-
-
-def _clamp(v, lo, hi):
-    return lo if v < lo else (hi if v > hi else v)
-
-
-def _nan(v):
-    return v is None or (isinstance(v, float) and math.isnan(v))
+FEATURE_NAMES = ["ljm_5m", "ljm_15m", "active_frac_5m", "active_frac_15m", "tilt_path_5m", "ljm_ratio"]
 
 
 class FeatureState:
@@ -25,35 +16,26 @@ class FeatureState:
         self.reset()
 
     def reset(self):
-        self.hist = []          # (t, moves), newest last, at most AIF_HIST
+        self.hist = []        # (t, ljm, active, tilt_step), newest last, at most AIF_HIST
         self.last_t = 0.0
-        self.last_active_t = 0.0
         self.have = False
+        self.tx = self.ty = 0.0
 
-    def step(self, t, jerk_mg, move_count, gyro_cdps, tof_valid, tof_n, tof_mm, tof_std_mm, lux, wake_rel_min):
+    def step(self, t, jerk_max_mg, tilt_x, tilt_y):
         if (not self.have) or (t - self.last_t > AIF_GAP_RESET_S) or (t < self.last_t):
             self.reset()
             self.have = True
-            self.last_active_t = t
-        self.hist.append((t, move_count))
+            self.tx, self.ty = tilt_x, tilt_y
+        dx, dy = tilt_x - self.tx, tilt_y - self.ty
+        self.hist.append((t, math.log1p(jerk_max_mg), 1.0 if jerk_max_mg > AIF_ACTIVE_JERK_MG else 0.0,
+                          math.sqrt(dx * dx + dy * dy)))
         if len(self.hist) > AIF_HIST:
             self.hist.pop(0)
-        if move_count >= AIF_ACTIVE_MOVES:
-            self.last_active_t = t
-        self.last_t = t
+        self.tx, self.ty, self.last_t = tilt_x, tilt_y, t
 
-        m1 = sum(m for (ht, m) in self.hist if ht > t - 60.0)
-        m5 = sum(m for (ht, m) in self.hist if ht > t - 300.0)
-        return [
-            float(jerk_mg),
-            float(move_count),
-            float(gyro_cdps) / 100.0,
-            float(m1),
-            float(m5),
-            _clamp((t - self.last_active_t) / 60.0, 0.0, 60.0),
-            (tof_valid / tof_n) if tof_n > 0 else 0.0,
-            float(tof_mm) if tof_valid > 0 else 0.0,
-            float(tof_std_mm),
-            0.0 if (_nan(lux) or lux < 0) else math.log10(1.0 + lux),
-            0.0 if _nan(wake_rel_min) else _clamp(wake_rel_min, -180.0, 180.0),
-        ]
+        s = [h for h in self.hist if h[0] > t - AIF_SHORT_S]
+        l = [h for h in self.hist if h[0] > t - AIF_LONG_S]
+        l5 = sum(h[1] for h in s) / len(s)
+        l15 = sum(h[1] for h in l) / len(l)
+        return [l5, l15, sum(h[2] for h in s) / len(s), sum(h[2] for h in l) / len(l),
+                sum(h[3] for h in s), l5 - l15]

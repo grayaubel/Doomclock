@@ -13,10 +13,9 @@ from features import FeatureState, AIF_N, FEATURE_NAMES  # noqa: E402
 
 
 class AifInput(ctypes.Structure):
-    _fields_ = [("t", ctypes.c_double), ("jerk_mg", ctypes.c_float), ("move_count", ctypes.c_float),
-                ("gyro_cdps", ctypes.c_float), ("tof_valid", ctypes.c_float), ("tof_n", ctypes.c_float),
-                ("tof_mm", ctypes.c_float), ("tof_std_mm", ctypes.c_float), ("lux", ctypes.c_float),
-                ("wake_rel_min", ctypes.c_float)]
+    _fields_ = [("t", ctypes.c_double), ("jerk_max_mg", ctypes.c_float), ("tilt_x", ctypes.c_float),
+                ("tilt_y", ctypes.c_float)]
+
 
 
 def build_lib(tmp):
@@ -28,7 +27,7 @@ def build_lib(tmp):
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         lib = build_lib(tmp)
-        state = ctypes.create_string_buffer(4096)          # larger than sizeof(AifState)
+        state = ctypes.create_string_buffer(8192)          # larger than sizeof(AifState)
         lib.aif_reset(state)
         out = (ctypes.c_float * AIF_N)()
         py = FeatureState()
@@ -39,13 +38,9 @@ def main():
             t += 10.0 if rnd.random() > 0.01 else rnd.choice([130.0, 400.0, 11.0])   # occasional gaps
             busy = (i // 300) % 2 == 0
             row = dict(
-                jerk_mg=float(rnd.randint(0, 400 if busy else 15)),
-                move_count=float(rnd.randint(0, 120 if busy else 2)),
-                gyro_cdps=float(rnd.randint(0, 3000)),
-                tof_n=50.0, tof_valid=float(rnd.randint(0, 50)),
-                tof_mm=float(rnd.randint(100, 2000)), tof_std_mm=float(rnd.randint(0, 80)),
-                lux=float("nan") if rnd.random() < 0.05 else rnd.uniform(0, 800),
-                wake_rel_min=float("nan") if rnd.random() < 0.02 else rnd.uniform(-400, 400),
+                jerk_max_mg=float(rnd.randint(10, 1500 if busy else 40)),
+                tilt_x=float(rnd.randint(-127, 127) if busy else rnd.randint(-30, -28)),
+                tilt_y=float(rnd.randint(-127, 127) if busy else rnd.randint(-40, -38)),
             )
             inp = AifInput(t=t, **row)
             lib.aif_step(state, ctypes.byref(inp), out)

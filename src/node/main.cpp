@@ -360,7 +360,7 @@ void setup() {
 
   imuOk = imu.begin(Wire, 0x68) || imu.begin(Wire, 0x69);
   if (imuOk) {
-    Serial.printf("[IMU] WHO_AM_I = 0x%02X%s\n", imu.whoAmI(), imu.whoAmI() == 0x68 ? "" : " (clone chip, usually fine)");
+    Serial.printf("[IMU] WHO_AM_I = 0x%02X%s\n", imu.whoAmI(), imu.whoAmI() == 0x68 ? "" : imu.whoAmI() == 0x70 ? " (MPU6500)" : " (clone chip, usually fine)");
     // gyro bias: keep the mattress still for ~1 s after power-up
     float s[3] = {0, 0, 0}; int n = 0;
     for (int i = 0; i < 50; i++) {

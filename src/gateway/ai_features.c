@@ -5,38 +5,38 @@
 
 void aif_reset(AifState* s) { memset(s, 0, sizeof(*s)); }
 
-static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
-
 void aif_step(AifState* s, const AifInput* in, float out[AIF_N]) {
   /* a gap (node off / out of range) or time going backwards starts a fresh history */
   if (!s->have || in->t - s->lastT > AIF_GAP_RESET_S || in->t < s->lastT) {
     aif_reset(s);
     s->have = 1;
-    s->lastActiveT = in->t;
+    s->tx = in->tilt_x;
+    s->ty = in->tilt_y;
   }
-  s->h[s->head].t = in->t;
-  s->h[s->head].moves = in->move_count;
+  float dx = in->tilt_x - s->tx, dy = in->tilt_y - s->ty;
+  AifHist* w = &s->h[s->head];
+  w->t = in->t;
+  w->ljm = log1pf(in->jerk_max_mg);
+  w->active = in->jerk_max_mg > AIF_ACTIVE_JERK_MG ? 1.0f : 0.0f;
+  w->tiltStep = sqrtf(dx * dx + dy * dy);
   s->head = (s->head + 1) % AIF_HIST;
   if (s->n < AIF_HIST) s->n++;
-  if (in->move_count >= AIF_ACTIVE_MOVES) s->lastActiveT = in->t;
+  s->tx = in->tilt_x;
+  s->ty = in->tilt_y;
   s->lastT = in->t;
 
-  float m1 = 0, m5 = 0;
+  float l5 = 0, l15 = 0, a5 = 0, a15 = 0, tp = 0;
+  int n5 = 0, n15 = 0;
   for (int i = 0; i < s->n; i++) {
     const AifHist* e = &s->h[i];
-    if (e->t > in->t - 60.0) m1 += e->moves;
-    if (e->t > in->t - 300.0) m5 += e->moves;
+    if (e->t > in->t - AIF_LONG_S)  { l15 += e->ljm; a15 += e->active; n15++; }
+    if (e->t > in->t - AIF_SHORT_S) { l5 += e->ljm; a5 += e->active; tp += e->tiltStep; n5++; }
   }
-
-  out[0] = in->jerk_mg;
-  out[1] = in->move_count;
-  out[2] = in->gyro_cdps / 100.0f;
-  out[3] = m1;
-  out[4] = m5;
-  out[5] = clampf((float)((in->t - s->lastActiveT) / 60.0), 0.0f, 60.0f);
-  out[6] = in->tof_n > 0 ? in->tof_valid / in->tof_n : 0.0f;
-  out[7] = in->tof_valid > 0 ? in->tof_mm : 0.0f;
-  out[8] = in->tof_std_mm;
-  out[9] = (isnan(in->lux) || in->lux < 0) ? 0.0f : log10f(1.0f + in->lux);
-  out[10] = isnan(in->wake_rel_min) ? 0.0f : clampf(in->wake_rel_min, -180.0f, 180.0f);
+  /* the window just added always counts, so n5 and n15 are at least 1 */
+  out[0] = l5 / n5;
+  out[1] = l15 / n15;
+  out[2] = a5 / n5;
+  out[3] = a15 / n15;
+  out[4] = tp;
+  out[5] = out[0] - out[1];
 }

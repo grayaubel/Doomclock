@@ -25,7 +25,7 @@ void senseBegin() {
   gImuOk = imu.begin(Wire1, 0x68) || imu.begin(Wire1, 0x69);
   if (gImuOk) {
     Serial.printf("[IMU] WHO_AM_I = 0x%02X%s — keep the bed still for 1 s (gyro bias)\n", imu.whoAmI(),
-                  imu.whoAmI() == 0x68 ? "" : " (clone chip, usually fine)");
+                  imu.whoAmI() == 0x68 ? "" : imu.whoAmI() == 0x70 ? " (MPU6500)" : " (clone chip, usually fine)");
     float s[3] = {0, 0, 0}; int n = 0;
     for (int i = 0; i < 50; i++) {
       Mpu6050::Raw r;

@@ -30,6 +30,10 @@ bool Mpu6050::begin(TwoWire& wire, uint8_t addr) {
   writeReg(REG_SMPLRT_DIV, 39);                                  // 1 kHz / (1+39) = 25 Hz internal sample rate
   writeReg(REG_GYRO_CONFIG, 0x00);                               // +-250 deg/s
   writeReg(REG_ACCEL_CONFIG, 0x00);                              // +-2 g
+  // MPU6500 family (0x70 MPU6500, 0x71 MPU9250, 0x73 MPU9255, 0x74 MPU6515): REG_CONFIG filters the gyro only.
+  // The accel has its own filter, off-like (~460 Hz) after reset; 4 -> ~20 Hz, as on the MPU6050.
+  if (who_ == 0x70 || who_ == 0x71 || who_ == 0x73 || who_ == 0x74)
+    return writeReg(REG_ACCEL_CONFIG2, 0x04);
   return true;
 }
 
