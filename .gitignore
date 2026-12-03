@@ -4,3 +4,6 @@
 .vscode/launch.json
 .vscode/ipch
 Arduino_Code/secrets.h
+include/secrets.h
+docs/ML/data*
+tools/ai/data/*
