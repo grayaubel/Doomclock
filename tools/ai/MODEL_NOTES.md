@@ -1,4 +1,17 @@
-# AI model v2: บันทึกการเทรน (1 ธ.ค. 2026)
+# AI model: บันทึกการเทรน
+
+## ล่าสุด (3 ธ.ค. 2026): โมเดลชั่วคราวจากคืนของผู้ใช้เอง
+`src/gateway/ai_model.h` ตอนนี้เทรนจาก **2 คืนของผู้ใช้** (`docs/ML/data/raw-with-smart-watch/`) + label จาก Apple Watch **ยังไม่ได้ประเมินแบบ leave-one-night-out** (ต้อง 3 คืน) จึง export ด้วย `--unevaluated`
+- ทดสอบข้ามคืนคร่าว ๆ (เทรนคืนหนึ่ง ทดสอบอีกคืน): AUC 0.83 และ 0.91, ที่ threshold 0.5 จับหลับถูก 0.90/0.89 จับตื่นถูก 0.56/0.73
+- **เกณฑ์ "ขยับ" 30 → 15 mg** (`AIF_ACTIVE_JERK_MG`): MPU6500 ใต้ฟูกนิ่งที่ ~6 mg (เดิม ~16) ที่ 30 mg แทบไม่มีหน้าต่างไหนนับว่าขยับ 15 mg แยกตื่น/หลับได้ดีสุดเมื่อเฉลี่ย 2 คืน (AUC ของ `active_frac_15m` 0.88 เทียบกับ 0.83 ที่ 30 mg) แต่ค่าดีสุดรายคืนคือ 12 และ 30 ต้องดูใหม่เมื่อได้คืนที่ 3
+- **IMU อ่านเสีย (คืน 2–3 ธ.ค.)**: I2C คืนค่าศูนย์ราว 1 ครั้งใน 3000 ครั้ง เห็นเป็นการกระแทก ~1 g ปลอม 318 หน้าต่าง (9%) `clean_imu_glitches()` แทนค่าก่อนคำนวณฟีเจอร์ และ driver (`mpu6050.cpp`) ทิ้งการอ่านแบบนี้แล้ว (ต้องอัปโหลด logger/node ใหม่)
+- **label เพิ่ม**: ช่วงนาฬิกาบอกตื่นครั้งสุดท้าย → กดค้าง (UP) = AWAKE_IN_BED (`morning_labels()`) เพราะนาฬิกาไม่บันทึกอะไรหลังตื่น
+- label ที่ได้: คืน 1 หลับ 312 / ตื่น 83 นาที, คืน 2 หลับ 527 / ตื่น 43 นาที ไม่มีการกดตอบ probe ที่ยืนยันได้ ช่วงตื่นเกือบทั้งหมดอยู่ต้นคืน
+- เมื่อได้คืนที่ 3: วางไฟล์ใน `raw-with-smart-watch/`, export Apple Health ใหม่, รัน `apple_sleep.py` แล้วเทรนโดย**ไม่ใส่** `--unevaluated` (ดูหัวข้อ "เทรนซ้ำ")
+
+---
+
+# AI model v2 (1 ธ.ค. 2026, 4 คืนเก่า คนละคน ใช้ไม่ได้แล้วสำหรับผู้ใช้ชุดใหม่)
 
 ## งานของโมเดล
 ทุก 10 วินาทีแยก **ASLEEP / AWAKE_IN_BED** ส่วน **UP** มาจากกฎ ToF ใน `ai.cpp` (`bedLooksEmpty`) ไม่ใช่โมเดล
@@ -52,9 +65,10 @@ C ตรงกับ sklearn ทุก window (9,168 window, ผลต่าง 
 
 ## เทรนซ้ำ
 ```
-python3 tools/ai/train.py docs/ML/data/raw/*.csv        # เขียนทับ ai_model.h และ metrics.json
-python3 tools/ai/test_parity.py
-python3 tools/ai/test_model.py docs/ML/data/raw/*.csv
+python3 tools/ai/apple_sleep.py docs/ML/data/apple_health_export --from 2026-11-30 --out docs/ML/data/watch_labels.csv
+python3 tools/ai/train.py docs/ML/data/raw-with-smart-watch/*.csv --labels docs/ML/data/watch_labels.csv --no-session
+python3 tools/ai/test_labels.py && python3 tools/ai/test_parity.py
+python3 tools/ai/test_model.py docs/ML/data/raw-with-smart-watch/*.csv --labels docs/ML/data/watch_labels.csv --no-session
 ```
 หรือเปิด `docs/ML/train_sleep_model.ipynb`
 

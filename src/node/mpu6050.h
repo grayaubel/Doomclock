@@ -24,7 +24,7 @@ class Mpu6050 {
 
   // Returns false if nothing answers at addr. whoAmI() tells genuine (0x68) from clones.
   bool begin(TwoWire& wire = Wire, uint8_t addr = 0x68);
-  bool read(Raw& out);
+  bool read(Raw& out);                       // false: no answer, or an impossible (corrupted) reading
   uint8_t whoAmI() const { return who_; }
 
  private:

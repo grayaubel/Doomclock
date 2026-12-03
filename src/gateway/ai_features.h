@@ -12,7 +12,7 @@
  * the means cover what there is. Features:
  *   0 ljm_5m          mean of log(1 + jerk_max_mg) over 5 min
  *   1 ljm_15m         ... over 15 min
- *   2 active_frac_5m  share of windows with jerk_max_mg > 30 over 5 min
+ *   2 active_frac_5m  share of windows with jerk_max_mg > AIF_ACTIVE_JERK_MG over 5 min
  *   3 active_frac_15m ... over 15 min
  *   4 tilt_path_5m    summed change of the tilt angle over 5 min, deg (turning over)
  *   5 ljm_ratio       ljm_5m - ljm_15m (log ratio: > 0 getting busier, < 0 settling down)
@@ -25,7 +25,7 @@ extern "C" {
 #define AIF_N 6
 #define AIF_HIST 90
 #define AIF_GAP_RESET_S 120.0
-#define AIF_ACTIVE_JERK_MG 30.0f
+#define AIF_ACTIVE_JERK_MG 15.0f   /* ~2.5x the still level of jerk_max (features.py says why) */
 #define AIF_SHORT_S 300.0
 #define AIF_LONG_S 900.0
 

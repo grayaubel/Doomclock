@@ -4,7 +4,7 @@ import math
 AIF_N = 6
 AIF_HIST = 90                 # 15 min of 10 s windows
 AIF_GAP_RESET_S = 120.0
-AIF_ACTIVE_JERK_MG = 30.0     # noise floor of jerk_max is about 16 mg
+AIF_ACTIVE_JERK_MG = 15.0     # ~2.5x the still level (6 mg: MPU6500 under the mattress, Dec 2026; was 30 for the old 16 mg)
 AIF_SHORT_S = 300.0
 AIF_LONG_S = 900.0
 

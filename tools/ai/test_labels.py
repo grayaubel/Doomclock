@@ -70,6 +70,15 @@ def main():
     y = B(night((S, 1), (A, 12.5, 1, (4, 8, 12)), (S, 300), (U, 10)))
     check("new firmware, pressed again at lights out: awake from that press", (y[:6] == -1).all() and abs(mins(y, 1) - 8) <= 0.5)
 
+    # corrupted IMU reads (all-zero I2C read): fake 1 g steps with the gyro at its bias
+    g = night((S, 10))
+    g["bed_acc_dev_max_mg"], g["bed_gyro_max_cdps"], g["bed_move_count"] = 4, 600, 0
+    g.loc[[5, 20], ["bed_jerk_max_mg", "bed_acc_dev_max_mg", "bed_move_count"]] = [1046, 980, 2]
+    g.loc[30, ["bed_jerk_max_mg", "bed_acc_dev_max_mg", "bed_gyro_max_cdps", "bed_move_count"]] = [1500, 900, 9000, 60]
+    c, k = train.clean_imu_glitches(g)
+    check("IMU glitches replaced by the quiet level, real movement kept",
+          k == 2 and c.loc[5, "bed_jerk_max_mg"] == 16 and c.loc[30, "bed_jerk_max_mg"] == 1500)
+
     # lights out until the watch first says asleep
     d = night((S, 300))
     w = np.full(len(d), -1); w[25 * 6:] = 0
@@ -78,6 +87,15 @@ def main():
     check("onset too late (watch put on late): not used", not train.onset_labels(d, w, 20)[2])
     check("watch asleep from the first row: not used", not train.onset_labels(d, np.zeros(len(d)), 90)[2])
     check("no watch: not used", (train.onset_labels(d, np.full(len(d), -1), 90)[0] == -1).all())
+
+    # last watch sleep until the hold = awake in bed
+    d = night((S, 300), (U, 10))
+    w = np.full(len(d), -1); w[:280 * 6] = 0
+    b = train.button_labels(d)
+    y, m = train.morning_labels(d, w, b, 90)
+    check("morning: watch wake to the hold is awake", abs(m - 20) < 0.5 and mins(y, 1) == 20 and (y[300 * 6:] == -1).all())
+    check("morning: no hold, nothing", np.isnan(train.morning_labels(d, w, np.full(len(d), -1), 90)[1]))
+    check("morning: gap too long, nothing", (train.morning_labels(d, w, b, 15)[0] == -1).all())
 
     # button > watch > onset > dropped, through load_nights
     d = night((A, 30), (S, 300), (A, 12, 1, (4, 8)), (U, 10))
