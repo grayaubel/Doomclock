@@ -1,0 +1,7 @@
+{
+  "title": "Doom Clock",
+  "description": "Doom Clock sleep monitoring and gateway telemetry dashboard",
+  "icons": {
+    "icon": "/favicon.svg"
+  }
+}
