@@ -1,6 +1,6 @@
+import { Lock, LockOpen, Smartphone } from "lucide-react";
 import type { AlarmStatusData } from "../../types/clock";
 import { ConnectionTag } from "../ConnectionTag";
-import { icons } from "../icons";
 
 export function AlarmCard({ alarm }: { alarm: AlarmStatusData }) {
   const hasClock = alarm.currentTime.includes(":") && !/^unknown$/i.test(alarm.currentTime);
@@ -9,6 +9,14 @@ export function AlarmCard({ alarm }: { alarm: AlarmStatusData }) {
     alarm.alarmTime && !/^unknown$/i.test(alarm.alarmTime.trim()) ? alarm.alarmTime : "N/A";
   const lockStatusText =
     alarm.lockStatus && !/^unknown$/i.test(alarm.lockStatus.trim()) ? alarm.lockStatus : "N/A";
+  const isLocked = /^locked$/i.test(lockStatusText);
+  const isUnlocked = /^unlocked$/i.test(lockStatusText);
+  const phoneInsertedText =
+    alarm.phoneInserted === null || alarm.phoneInserted === undefined
+      ? "N/A"
+      : alarm.phoneInserted
+        ? "Yes"
+        : "No";
   return (
     <article className="glass-card alarm-card">
       <div className="clock-display">
@@ -22,21 +30,18 @@ export function AlarmCard({ alarm }: { alarm: AlarmStatusData }) {
           <dd>{alarmTimeText}</dd>
         </div>
         <div>
-          <dt>Lock duration</dt>
+          <dt>Lock status</dt>
           <dd>
-            {alarm.lockDurationMinutes === null ? (
-              <strong>N/A</strong>
-            ) : (
-              <>
-                <strong>{alarm.lockDurationMinutes}</strong> Minutes
-              </>
-            )}
+            {isLocked && <Lock size={16} strokeWidth={2} aria-hidden="true" />}
+            {isUnlocked && <LockOpen size={16} strokeWidth={2} aria-hidden="true" />}
+            <span>{lockStatusText}</span>
           </dd>
         </div>
         <div>
-          <dt>Lock status</dt>
+          <dt>Phone inserted</dt>
           <dd>
-            <img src={icons.lock} alt="" /> {lockStatusText}
+            <Smartphone size={16} strokeWidth={2} aria-hidden="true" />
+            <span>{phoneInsertedText}</span>
           </dd>
         </div>
       </dl>

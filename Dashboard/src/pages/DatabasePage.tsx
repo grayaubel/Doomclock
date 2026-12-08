@@ -19,11 +19,13 @@ export function DatabasePage({
   dataSource,
   onOpenDataSource,
   onSwitchToDev,
+  onToggleNetpieFeedMode,
   onNotice,
 }: {
   dataSource: DataSourceConfig;
   onOpenDataSource: () => void;
   onSwitchToDev: () => void;
+  onToggleNetpieFeedMode: (useRealFeed: boolean) => void;
   onNotice: (message: string) => void;
 }) {
   const [range, setRange] = useState<Range>("Hour");
@@ -115,7 +117,12 @@ export function DatabasePage({
 
   return (
     <section>
-      <PageHeader title="Database" dataSource={dataSource} onOpenDataSource={onOpenDataSource} />
+      <PageHeader
+        title="Database"
+        dataSource={dataSource}
+        onOpenDataSource={onOpenDataSource}
+        onToggleNetpieFeedMode={onToggleNetpieFeedMode}
+      />
       {error ? (
         <DataErrorState
           error={error}

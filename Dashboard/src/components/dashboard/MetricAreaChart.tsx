@@ -3,6 +3,7 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
+  Line,
   ReferenceArea,
   ReferenceLine,
   ResponsiveContainer,
@@ -10,12 +11,62 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { ChartPoint, MetricKey, MetricRangeDataset, Range } from "../../types/clock";
+import type { ChartPoint, MetricKey, MetricRangeDataset, SleepRange } from "../../types/clock";
 import { metricConfigs, type MetricChartConfig } from "./metricConfig";
 
 function isPointMissing(point: ChartPoint | undefined): boolean {
   if (!point) return true;
   return Boolean(point.missing) || point.value === null || !Number.isFinite(point.value);
+}
+
+function computeDynamicScale(
+  minVal: number,
+  maxVal: number,
+  options: {
+    steps: number[];
+    minPad: number;
+    decimals: number;
+    clampMin?: number;
+    clampMax?: number;
+  },
+): { domain: [number, number]; ticks: number[] } {
+  const span = Math.max(0, maxVal - minVal);
+  const pad = span === 0 ? options.minPad : Math.max(span * 0.12, options.minPad * 0.35);
+  let rawLow = minVal - pad;
+  let rawHigh = maxVal + pad;
+  if (options.clampMin !== undefined) rawLow = Math.max(options.clampMin, rawLow);
+  if (options.clampMax !== undefined) rawHigh = Math.min(options.clampMax, rawHigh);
+
+  const targetSpan = Math.max(rawHigh - rawLow, options.minPad);
+  let step = options.steps[options.steps.length - 1];
+  for (const candidate of options.steps) {
+    if (targetSpan / candidate <= 4) {
+      step = candidate;
+      break;
+    }
+  }
+
+  let low = Math.floor(rawLow / step) * step;
+  let high = Math.ceil(rawHigh / step) * step;
+  if (options.clampMin !== undefined) low = Math.max(options.clampMin, low);
+  if (options.clampMax !== undefined) high = Math.min(options.clampMax, high);
+  if (high <= low) {
+    high = low + step * 2;
+    if (options.clampMax !== undefined && high > options.clampMax) {
+      high = options.clampMax;
+      low = Math.max(options.clampMin ?? -Infinity, high - step * 2);
+    }
+  }
+
+  const factor = 10 ** options.decimals;
+  low = Math.round(low * factor) / factor;
+  high = Math.round(high * factor) / factor;
+  const mid = Math.round(((low + high) / 2) * factor) / factor;
+
+  return {
+    domain: [low, high],
+    ticks: low === mid || mid === high ? [low, high] : [low, mid, high],
+  };
 }
 
 export function MetricAreaChart({
@@ -24,20 +75,90 @@ export function MetricAreaChart({
   dataset,
 }: {
   metric: MetricKey;
-  range: Range;
+  range: SleepRange;
   dataset: MetricRangeDataset;
 }) {
   const config = metricConfigs[metric];
   const { points: data, xTicks, xLabel } = dataset;
-  const prevRangeRef = useRef<Range | null>(null);
+  const prevRangeRef = useRef<SleepRange | null>(null);
   const shouldAnimate = prevRangeRef.current !== range;
 
   useEffect(() => {
     prevRangeRef.current = range;
   }, [range]);
 
+  const validData = useMemo(
+    () =>
+      data.filter((point) => {
+        const hasPrimary = !isPointMissing(point);
+        const hasSec =
+          metric === "Sleep Activity" &&
+          point.secondaryValue !== undefined &&
+          point.secondaryValue !== null &&
+          Number.isFinite(Number(point.secondaryValue));
+        return hasPrimary || hasSec;
+      }),
+    [data, metric],
+  );
+
+  const chartData = useMemo(() => {
+    let firstValid = -1;
+    let lastValid = -1;
+    for (let i = 0; i < data.length; i += 1) {
+      const point = data[i];
+      const hasPrimary = !isPointMissing(point);
+      const hasSec =
+        metric === "Sleep Activity" &&
+        point.secondaryValue !== undefined &&
+        point.secondaryValue !== null &&
+        Number.isFinite(Number(point.secondaryValue));
+      if (hasPrimary || hasSec) {
+        if (firstValid === -1) firstValid = i;
+        lastValid = i;
+      }
+    }
+    if (firstValid === -1) return [];
+    return data.slice(firstValid, lastValid + 1);
+  }, [data, metric]);
+
+  const missingIntervals = useMemo(() => {
+    const spans: Array<{ key: string; x1: string; x2: string }> = [];
+    let startIdx: number | null = null;
+    for (let i = 0; i <= chartData.length; i += 1) {
+      const point = chartData[i];
+      const hasSec =
+        point &&
+        metric === "Sleep Activity" &&
+        point.secondaryValue !== undefined &&
+        point.secondaryValue !== null &&
+        Number.isFinite(Number(point.secondaryValue));
+      const missing = i < chartData.length && isPointMissing(point) && !hasSec;
+      if (missing && startIdx === null) {
+        startIdx = i;
+      } else if (!missing && startIdx !== null) {
+        const leftIdx = Math.max(0, startIdx - 1);
+        const rightIdx = Math.min(chartData.length - 1, i);
+        const x1 = chartData[leftIdx]?.label;
+        const x2 = chartData[rightIdx]?.label;
+        if (x1 && x2 && x1 !== x2) {
+          spans.push({ key: `${startIdx}-${i - 1}`, x1, x2 });
+        }
+        startIdx = null;
+      }
+    }
+    return spans;
+  }, [chartData, metric]);
+
+  const visibleXTicks = useMemo(() => {
+    const labelSet = new Set(validData.map((pt) => pt.label));
+    const kept = xTicks.filter((tick) => labelSet.has(tick));
+    if (kept.length > 0) return kept;
+    if (validData.length <= 5) return validData.map((pt) => pt.label);
+    return [];
+  }, [validData, xTicks]);
+
   const stats = useMemo(() => {
-    const values = data
+    const values = validData
       .map((point) => point.value)
       .filter((v): v is number => v !== null && Number.isFinite(v));
     if (!values.length) {
@@ -50,45 +171,62 @@ export function MetricAreaChart({
       min: Math.min(...values),
       max: Math.max(...values),
     };
-  }, [data, config.domain]);
-
-  const missingIntervals = useMemo(() => {
-    const spans: Array<{ key: string; x1: string; x2: string }> = [];
-    let startIdx: number | null = null;
-    for (let i = 0; i <= data.length; i += 1) {
-      const point = data[i];
-      const missing = i < data.length && isPointMissing(point);
-      if (missing && startIdx === null) {
-        startIdx = i;
-      } else if (!missing && startIdx !== null) {
-        const leftIdx = Math.max(0, startIdx - 1);
-        const rightIdx = Math.min(data.length - 1, i);
-        const x1 = data[leftIdx]?.label;
-        const x2 = data[rightIdx]?.label;
-        if (x1 && x2 && x1 !== x2) {
-          spans.push({ key: `${startIdx}-${i - 1}`, x1, x2 });
-        }
-        startIdx = null;
-      }
-    }
-    return spans;
-  }, [data]);
+  }, [validData, config.domain]);
 
   const yScale = useMemo(() => {
-    if (stats.min >= config.domain[0] && stats.max <= config.domain[1]) {
+    if (!stats.hasData) {
       return { domain: config.domain, ticks: config.yTicks };
     }
-    const step = config.unit === "LX" ? 100 : config.unit === "%" ? 10 : 2;
-    const rawLow = Math.min(stats.min, config.domain[0]);
-    const rawHigh = Math.max(stats.max * 1.08, config.domain[1]);
-    const low = Math.floor(rawLow / step) * step;
-    const high = Math.ceil(rawHigh / step) * step;
-    const mid = Number(((low + high) / 2).toFixed(config.unit === "°C" ? 1 : 0));
-    return {
-      domain: [low, high] as [number, number],
-      ticks: [low, mid, high],
-    };
-  }, [stats.min, stats.max, config.domain, config.yTicks, config.unit]);
+    if (config.unit === "°C") {
+      return computeDynamicScale(stats.min, stats.max, {
+        steps: [0.5, 1, 2, 5, 10],
+        minPad: 0.5,
+        decimals: 1,
+      });
+    }
+    if (config.unit === "%") {
+      return computeDynamicScale(stats.min, stats.max, {
+        steps: [2, 5, 10, 20, 25, 50],
+        minPad: 4,
+        decimals: 0,
+        clampMin: 0,
+        clampMax: 100,
+      });
+    }
+    return computeDynamicScale(stats.min, stats.max, {
+      steps: [5, 10, 20, 50, 100, 200, 500, 1000],
+      minPad: 5,
+      decimals: 0,
+      clampMin: 0,
+    });
+  }, [stats.hasData, stats.min, stats.max, config.domain, config.yTicks, config.unit]);
+
+  const hasSecondary = useMemo(
+    () =>
+      metric === "Sleep Activity" &&
+      validData.some(
+        (point) =>
+          point.secondaryValue !== undefined &&
+          point.secondaryValue !== null &&
+          Number.isFinite(point.secondaryValue),
+      ),
+    [validData, metric],
+  );
+
+  const secondaryScale = useMemo(() => {
+    const secValues = validData
+      .map((point) => point.secondaryValue)
+      .filter((v): v is number => v !== undefined && v !== null && Number.isFinite(v));
+    if (!secValues.length) {
+      return { domain: [0, 50] as [number, number], ticks: [0, 25, 50] };
+    }
+    return computeDynamicScale(Math.min(...secValues), Math.max(...secValues), {
+      steps: [5, 10, 20, 25, 50, 100, 200, 500],
+      minPad: 5,
+      decimals: 0,
+      clampMin: 0,
+    });
+  }, [validData]);
 
   const slug = metric.toLowerCase().replace(/\s+/g, "-");
   const gradientId = `chart-fill-${slug}`;
@@ -97,7 +235,10 @@ export function MetricAreaChart({
   return (
     <div className="chart-plot">
       <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={data} margin={{ top: 10, right: 20, bottom: 18, left: 8 }}>
+        <AreaChart
+          data={chartData}
+          margin={{ top: 10, right: hasSecondary ? 8 : 20, bottom: 18, left: 8 }}
+        >
           <defs>
             <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor={config.fillStart} stopOpacity={0.58} />
@@ -110,8 +251,8 @@ export function MetricAreaChart({
               patternUnits="userSpaceOnUse"
               patternTransform="rotate(45)"
             >
-              <rect width="8" height="8" fill="rgba(181, 170, 164, 0.08)" />
-              <line x1="0" y1="0" x2="0" y2="8" stroke="rgba(255, 255, 255, 0.16)" strokeWidth="2" />
+              <rect width="8" height="8" fill="rgba(181, 170, 164, 0.1)" />
+              <line x1="0" y1="0" x2="0" y2="8" stroke="rgba(255, 255, 255, 0.22)" strokeWidth="2" />
             </pattern>
           </defs>
           <CartesianGrid
@@ -122,17 +263,18 @@ export function MetricAreaChart({
           {missingIntervals.map((span) => (
             <ReferenceArea
               key={span.key}
+              yAxisId="left"
               x1={span.x1}
               x2={span.x2}
               fill={`url(#${missingPatternId})`}
-              stroke="rgba(255, 255, 255, 0.2)"
+              stroke="rgba(255, 255, 255, 0.24)"
               strokeDasharray="3 3"
               ifOverflow="extendDomain"
             />
           ))}
           <XAxis
             dataKey="label"
-            ticks={xTicks}
+            ticks={visibleXTicks}
             interval={0}
             height={26}
             tickMargin={3}
@@ -156,6 +298,7 @@ export function MetricAreaChart({
             }}
           />
           <YAxis
+            yAxisId="left"
             domain={yScale.domain}
             ticks={yScale.ticks}
             width={48}
@@ -181,8 +324,39 @@ export function MetricAreaChart({
               },
             }}
           />
+          {hasSecondary && (
+            <YAxis
+              yAxisId="right"
+              orientation="right"
+              domain={secondaryScale.domain}
+              ticks={secondaryScale.ticks}
+              width={48}
+              tickMargin={3}
+              tickFormatter={(tick) => `${Math.round(Number(tick))}`}
+              tick={{
+                fill: "#3eceee",
+                fontSize: 11,
+                fontFamily: '"Chivo Mono:Regular", monospace',
+              }}
+              tickLine={{ stroke: "#3eceee" }}
+              axisLine={{ stroke: "rgba(62, 206, 238, 0.55)" }}
+              label={{
+                value: "ToF SD (mm)",
+                angle: 90,
+                position: "insideRight",
+                offset: 2,
+                style: {
+                  textAnchor: "middle",
+                  fill: "#3eceee",
+                  fontSize: 11,
+                  fontFamily: '"Google Sans Flex:Regular", Arial, sans-serif',
+                },
+              }}
+            />
+          )}
           {stats.hasData && (
             <ReferenceLine
+              yAxisId="left"
               y={stats.avg}
               stroke={config.stroke}
               strokeOpacity={0.38}
@@ -199,15 +373,17 @@ export function MetricAreaChart({
             wrapperStyle={{ zIndex: 20, pointerEvents: "none" }}
             content={
               <ChartTooltip
-                data={data}
+                data={chartData}
                 metric={metric}
                 config={config}
                 hasData={stats.hasData}
                 average={stats.avg}
+                hasSecondary={hasSecondary}
               />
             }
           />
           <Area
+            yAxisId="left"
             type="monotone"
             dataKey="value"
             connectNulls={false}
@@ -215,7 +391,7 @@ export function MetricAreaChart({
             strokeWidth={3}
             fill={`url(#${gradientId})`}
             dot={
-              range === "Week"
+              range === "Week" || validData.length === 1
                 ? { r: 3, fill: config.stroke, stroke: "#111", strokeWidth: 1.5 }
                 : false
             }
@@ -229,6 +405,30 @@ export function MetricAreaChart({
             animationDuration={450}
             animationEasing="ease-out"
           />
+          {hasSecondary && (
+            <Line
+              yAxisId="right"
+              type="monotone"
+              dataKey="secondaryValue"
+              connectNulls={false}
+              stroke="#3eceee"
+              strokeWidth={2}
+              dot={
+                range === "Week" || validData.length === 1
+                  ? { r: 2.5, fill: "#3eceee", stroke: "#111", strokeWidth: 1 }
+                  : false
+              }
+              activeDot={{
+                r: 4,
+                fill: "#3eceee",
+                stroke: "#ffffff",
+                strokeWidth: 1.5,
+              }}
+              isAnimationActive={shouldAnimate}
+              animationDuration={450}
+              animationEasing="ease-out"
+            />
+          )}
         </AreaChart>
       </ResponsiveContainer>
     </div>
@@ -244,6 +444,7 @@ function ChartTooltip({
   config,
   hasData,
   average,
+  hasSecondary,
 }: {
   active?: boolean;
   label?: string | number;
@@ -253,37 +454,30 @@ function ChartTooltip({
   config: MetricChartConfig;
   hasData: boolean;
   average: number;
+  hasSecondary: boolean;
 }) {
   if (!active) return null;
   const matchedPoint =
     payload?.[0]?.payload ?? data.find((item) => item.label === String(label ?? ""));
   if (!matchedPoint) return null;
 
+  const primaryLabel = hasSecondary ? "AI Confidence" : metric;
+  const secVal = matchedPoint.secondaryValue;
+  const hasPointSecondary =
+    secVal !== undefined && secVal !== null && Number.isFinite(Number(secVal));
   const isMissing = isPointMissing(matchedPoint);
-  if (isMissing) {
-    return (
-      <div className="chart-tooltip">
-        {(matchedPoint.detailLabel || matchedPoint.label) && (
-          <div className="chart-tooltip-time">{matchedPoint.detailLabel || matchedPoint.label}</div>
-        )}
-        <div className="chart-tooltip-main">
-          <span className="chart-tooltip-dot" style={{ backgroundColor: "#8f8580" }} />
-          <span className="chart-tooltip-name">{metric}</span>
-          <strong>N/A</strong>
-        </div>
-        <div className="chart-tooltip-meta">Missing / Unknown data</div>
-      </div>
-    );
+  if (isMissing && !hasPointSecondary) {
+    return null;
   }
 
-  const rawValue = Number(matchedPoint.value);
-  const formattedValue = config.formatValue(rawValue);
+  const rawValue = isMissing ? null : Number(matchedPoint.value);
+  const formattedValue = rawValue !== null ? config.formatValue(rawValue) : "N/A";
   const formattedAvg = config.formatValue(average);
-  const diff = rawValue - average;
+  const diff = rawValue !== null ? rawValue - average : 0;
   const formattedDiff = `${diff >= 0 ? "+" : ""}${
     config.unit === "°C" ? diff.toFixed(1) : Math.round(diff)
   }${config.unit === "LX" ? " LX" : config.unit}`;
-  const unitText = config.unit === "LX" ? " LX" : config.unit;
+  const unitText = rawValue !== null ? (config.unit === "LX" ? " LX" : config.unit) : "";
   const avgUnitText = config.unit === "LX" ? " LX" : config.unit;
 
   return (
@@ -293,13 +487,20 @@ function ChartTooltip({
       )}
       <div className="chart-tooltip-main">
         <span className="chart-tooltip-dot" style={{ backgroundColor: config.stroke }} />
-        <span className="chart-tooltip-name">{metric}</span>
+        <span className="chart-tooltip-name">{primaryLabel}</span>
         <strong>
           {formattedValue}
           {unitText}
         </strong>
       </div>
-      {hasData && (
+      {hasSecondary && (
+        <div className="chart-tooltip-main">
+          <span className="chart-tooltip-dot" style={{ backgroundColor: "#3eceee" }} />
+          <span className="chart-tooltip-name">Bed ToF SD</span>
+          <strong>{hasPointSecondary ? `${Math.round(Number(secVal))} mm` : "N/A"}</strong>
+        </div>
+      )}
+      {hasData && rawValue !== null && (
         <div className="chart-tooltip-meta">
           {formattedDiff} vs avg ({formattedAvg}
           {avgUnitText})

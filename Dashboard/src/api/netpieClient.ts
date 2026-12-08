@@ -8,24 +8,31 @@ import type {
   NetpieConfig,
   Range,
   SensorKey,
+  SleepRange,
   SleepRangeDataset,
 } from "../types/clock";
 import { addMinutesToTime } from "./mockFeed";
 
 const NETPIE_API_BASE = "https://api.netpie.io/v2/device";
-const NETPIE_FEED_QUERY_URL = "https://api.netpie.io/v2/feed/api/v1/datapoints/query";
-const SESSION_STORAGE_PREFIX = "clock.netpieSession.v1.";
+const NETPIE_FEED_QUERY_URL = "https://ds.netpie.io/feed/api/v1/datapoints/query";
+const SESSION_STORAGE_PREFIX = "clock.netpieSession.v3.";
+const LOCAL_CAPTURE_STORAGE_PREFIX = "clock.netpieLocalCapture.v1.";
 const WEEK_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const ONE_HOUR_MS = 3600_000;
 const TWELVE_HOURS_MS = 12 * 3600_000;
+const THIRTY_DAYS_MS = 30 * 24 * 3600_000;
 const HOUR_GAP_THRESHOLD_MS = 10 * 60_000;
 const NETPIE_EPOCH_START_MS = 1577836800000; // 2020-01-01T00:00:00Z
-const MAX_HOUR_POINTS = 1500;
+const MAX_HOUR_POINTS = 5000;
 const MAX_DB_RECORDS = 5000;
 
 export const DEFAULT_NETPIE_CONFIG: NetpieConfig = {
   clientId: (import.meta.env.VITE_NETPIE_CLIENT_ID as string | undefined)?.trim() || "",
   token: (import.meta.env.VITE_NETPIE_TOKEN as string | undefined)?.trim() || "",
   secret: (import.meta.env.VITE_NETPIE_SECRET as string | undefined)?.trim() || "",
+  feedAccessToken:
+    (import.meta.env.VITE_NETPIE_FEED_ACCESS_TOKEN as string | undefined)?.trim() || "",
+  useRealFeed: (import.meta.env.VITE_NETPIE_USE_REAL_FEED as string | undefined) !== "false",
 };
 
 interface NetpieShadowData {
@@ -92,8 +99,15 @@ type FeedSeriesMap = Map<string, FeedPoint[]>;
 interface SessionNetpieCache {
   seededAtMs: number;
   lastRev: number;
+  feedTokenHash?: string;
   hourSeries: Record<string, FeedPoint[]>;
   monthSeries: Record<string, FeedPoint[]>;
+}
+
+interface LocalCaptureCache {
+  updatedAtMs: number;
+  lastRev: number;
+  series: Record<string, FeedPoint[]>;
 }
 
 function loadSessionCache(clientId: string): SessionNetpieCache | null {
@@ -107,6 +121,7 @@ function loadSessionCache(clientId: string): SessionNetpieCache | null {
     return {
       seededAtMs: Number(parsed.seededAtMs ?? 0),
       lastRev: Number(parsed.lastRev ?? 0),
+      feedTokenHash: typeof parsed.feedTokenHash === "string" ? parsed.feedTokenHash : "",
       hourSeries: parsed.hourSeries ?? {},
       monthSeries: parsed.monthSeries ?? {},
     };
@@ -120,6 +135,31 @@ function saveSessionCache(clientId: string, cache: SessionNetpieCache): void {
     window.sessionStorage.setItem(`${SESSION_STORAGE_PREFIX}${clientId}`, JSON.stringify(cache));
   } catch {
     // Ignore sessionStorage quota / private browsing errors
+  }
+}
+
+function loadLocalCaptureCache(clientId: string): LocalCaptureCache {
+  try {
+    const raw = window.localStorage.getItem(`${LOCAL_CAPTURE_STORAGE_PREFIX}${clientId}`);
+    if (!raw) {
+      return { updatedAtMs: 0, lastRev: 0, series: {} };
+    }
+    const parsed = JSON.parse(raw) as Partial<LocalCaptureCache>;
+    return {
+      updatedAtMs: Number(parsed.updatedAtMs ?? 0),
+      lastRev: Number(parsed.lastRev ?? 0),
+      series: parsed.series && typeof parsed.series === "object" ? parsed.series : {},
+    };
+  } catch {
+    return { updatedAtMs: 0, lastRev: 0, series: {} };
+  }
+}
+
+function saveLocalCaptureCache(clientId: string, cache: LocalCaptureCache): void {
+  try {
+    window.localStorage.setItem(`${LOCAL_CAPTURE_STORAGE_PREFIX}${clientId}`, JSON.stringify(cache));
+  } catch {
+    // Ignore localStorage quota / private browsing errors
   }
 }
 
@@ -141,29 +181,23 @@ function recordToSeriesMap(rec: Record<string, FeedPoint[]>): FeedSeriesMap {
   return map;
 }
 
-function appendLivePoint(
-  series: FeedPoint[],
-  epochMs: number,
-  value: number | null,
-  cutoffMs: number,
-): FeedPoint[] {
-  const pruned = series.filter((pt) => pt.epochMs >= cutoffMs);
-  if (value === null || !Number.isFinite(value)) {
-    return pruned;
-  }
-  const last = pruned[pruned.length - 1];
-  if (last && last.epochMs >= epochMs) {
-    return pruned;
-  }
-  return [...pruned, { epochMs, value }].slice(-MAX_HOUR_POINTS);
-}
-
 function clamp(val: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, val));
 }
 
 function authHeader(netpie: NetpieConfig): string {
   return `Device ${netpie.clientId.trim()}:${netpie.token.trim()}`;
+}
+
+function resolveFeedAuthHeaders(netpie: NetpieConfig): string[] {
+  const rawAccessToken = netpie.feedAccessToken?.trim() || "";
+  if (rawAccessToken) {
+    if (/^(Bearer|Token|Device|Basic)\s+/i.test(rawAccessToken)) {
+      return [rawAccessToken];
+    }
+    return [`Bearer ${rawAccessToken}`, `Token ${rawAccessToken}`];
+  }
+  return [authHeader(netpie)];
 }
 
 function assertNetpieCredentials(netpie: NetpieConfig): void {
@@ -202,7 +236,12 @@ async function queryNetpieFeed(
   },
   signal?: AbortSignal,
 ): Promise<FeedSeriesMap> {
-  assertNetpieCredentials(netpie);
+  if (!netpie.clientId.trim()) {
+    throw new Error("NETPIE Client ID is required to query Feed Data API.");
+  }
+  if (!netpie.feedAccessToken?.trim() && !netpie.token.trim()) {
+    throw new Error("NETPIE Feed Access Token or Device Token is required to query Feed Data API.");
+  }
   const metric: Record<string, unknown> = {
     name: netpie.clientId.trim(),
     tags: { attr: attrs },
@@ -227,20 +266,27 @@ async function queryNetpieFeed(
     body.end_absolute = options.endAbsolute;
   }
 
-  const response = await fetch(NETPIE_FEED_QUERY_URL, {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-      Authorization: authHeader(netpie),
-    },
-    body: JSON.stringify(body),
-    cache: "no-store",
-    signal,
-  });
+  const authCandidates = resolveFeedAuthHeaders(netpie);
+  let response: Response | null = null;
+  for (let i = 0; i < authCandidates.length; i += 1) {
+    response = await fetch(NETPIE_FEED_QUERY_URL, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        Authorization: authCandidates[i],
+      },
+      body: JSON.stringify(body),
+      cache: "no-store",
+      signal,
+    });
+    if (response.ok || response.status !== 401 || i === authCandidates.length - 1) {
+      break;
+    }
+  }
 
-  if (!response.ok) {
-    throw new Error(`NETPIE Feed HTTP ${response.status}`);
+  if (!response || !response.ok) {
+    throw new Error(`NETPIE Feed HTTP ${response?.status ?? "Error"}`);
   }
 
   const payload = (await response.json()) as KairosQueryResponse;
@@ -408,29 +454,45 @@ function pickTicks(points: ChartPoint[], maxTicks: number): string[] {
   return ticks;
 }
 
-function ensureMinimumTwoPoints(
-  points: ChartPoint[],
-  fallbackPrevLabel: string,
-  detailPrefix: string,
-): ChartPoint[] {
-  if (points.length >= 2) return points;
-  if (points.length === 1) {
-    const only = points[0];
-    const prevLabel = only.label === fallbackPrevLabel ? "prev" : fallbackPrevLabel;
-    return [
-      {
-        label: prevLabel,
-        detailLabel: `${detailPrefix} · ${prevLabel}`,
-        value: only.value,
-        missing: only.missing,
-      },
-      only,
-    ];
+function ensureValidPoints(points: ChartPoint[]): ChartPoint[] {
+  return points.filter(
+    (pt) =>
+      (pt.value !== null && Number.isFinite(pt.value) && !pt.missing) ||
+      (pt.secondaryValue !== undefined &&
+        pt.secondaryValue !== null &&
+        Number.isFinite(pt.secondaryValue)),
+  );
+}
+
+function findNearestSecondaryValue(
+  secondaryPoints: FeedPoint[],
+  targetEpochMs: number,
+  maxDeltaMs: number,
+  transform: (v: number) => number,
+): number | null {
+  if (!secondaryPoints.length) return null;
+  let lo = 0;
+  let hi = secondaryPoints.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (secondaryPoints[mid].epochMs < targetEpochMs) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
   }
-  return [
-    { label: fallbackPrevLabel, detailLabel: fallbackPrevLabel, value: null, missing: true },
-    { label: "now", detailLabel: "Now", value: null, missing: true },
-  ];
+  let best = secondaryPoints[lo];
+  if (lo > 0) {
+    const prev = secondaryPoints[lo - 1];
+    if (Math.abs(prev.epochMs - targetEpochMs) < Math.abs(best.epochMs - targetEpochMs)) {
+      best = prev;
+    }
+  }
+  if (Math.abs(best.epochMs - targetEpochMs) > maxDeltaMs) {
+    return null;
+  }
+  const val = transform(best.value);
+  return Number.isFinite(val) ? val : null;
 }
 
 function buildHourSeriesFromFeed(
@@ -440,58 +502,93 @@ function buildHourSeriesFromFeed(
   fallbackPrevLabel: string,
   maxTicks: number,
   aiLabel: string,
+  secondary?: {
+    points: FeedPoint[];
+    transform: (v: number) => number;
+    fallback?: number | null;
+  },
 ): MetricRangeDataset {
+  const secPoints = secondary?.points ?? [];
+  const secTransform = secondary?.transform ?? ((v: number) => v);
   const rawPoints: ChartPoint[] = [];
-  for (let i = 0; i < feedPoints.length; i += 1) {
-    const pt = feedPoints[i];
-    const prev = feedPoints[i - 1];
-    if (prev && pt.epochMs - prev.epochMs > HOUR_GAP_THRESHOLD_MS) {
-      const midMs = Math.round((prev.epochMs + pt.epochMs) / 2);
-      const midParts = parseLocalTimeParts(undefined, midMs);
+
+  if (feedPoints.length > 0) {
+    for (let i = 0; i < feedPoints.length; i += 1) {
+      const pt = feedPoints[i];
+      const prev = feedPoints[i - 1];
+      if (prev && pt.epochMs - prev.epochMs > HOUR_GAP_THRESHOLD_MS) {
+        const midMs = Math.round((prev.epochMs + pt.epochMs) / 2);
+        const midParts = parseLocalTimeParts(undefined, midMs);
+        rawPoints.push({
+          label: midParts.hms,
+          detailLabel: `NETPIE Feed · ${midParts.hms} · Null interval`,
+          value: null,
+          ...(secondary ? { secondaryValue: null } : {}),
+          missing: true,
+        });
+      }
+      const parts = parseLocalTimeParts(undefined, pt.epochMs);
+      const secVal = secondary
+        ? findNearestSecondaryValue(secPoints, pt.epochMs, 20_000, secTransform)
+        : undefined;
       rawPoints.push({
-        label: midParts.hms,
-        detailLabel: `NETPIE Feed · ${midParts.hms} · N/A`,
-        value: null,
-        missing: true,
+        label: parts.hms,
+        detailLabel: `NETPIE Feed · ${parts.hms}${aiLabel ? ` · ${aiLabel}` : ""}`,
+        value: transform(pt.value),
+        ...(secondary ? { secondaryValue: secVal ?? null } : {}),
+        missing: false,
       });
     }
-    const parts = parseLocalTimeParts(undefined, pt.epochMs);
-    rawPoints.push({
-      label: parts.hms,
-      detailLabel: `NETPIE Feed · ${parts.hms}${aiLabel ? ` · ${aiLabel}` : ""}`,
-      value: transform(pt.value),
-      missing: false,
-    });
+  } else if (secPoints.length > 0 && secondary) {
+    for (let i = 0; i < secPoints.length; i += 1) {
+      const pt = secPoints[i];
+      const prev = secPoints[i - 1];
+      if (prev && pt.epochMs - prev.epochMs > HOUR_GAP_THRESHOLD_MS) {
+        const midMs = Math.round((prev.epochMs + pt.epochMs) / 2);
+        const midParts = parseLocalTimeParts(undefined, midMs);
+        rawPoints.push({
+          label: midParts.hms,
+          detailLabel: `NETPIE Feed · ${midParts.hms} · Null interval`,
+          value: null,
+          secondaryValue: null,
+          missing: true,
+        });
+      }
+      const parts = parseLocalTimeParts(undefined, pt.epochMs);
+      rawPoints.push({
+        label: parts.hms,
+        detailLabel: `NETPIE Feed · ${parts.hms}${aiLabel ? ` · ${aiLabel}` : ""}`,
+        value: headlineFallback,
+        secondaryValue: secTransform(pt.value),
+        missing: headlineFallback === null,
+      });
+    }
   }
 
   const latestFeedVal = feedPoints.length ? transform(feedPoints[feedPoints.length - 1].value) : null;
   const headline = headlineFallback ?? latestFeedVal;
+  const secFallback = secondary?.fallback ?? null;
   const seedPoints =
     rawPoints.length > 0
       ? rawPoints
-      : headlineFallback !== null
+      : headlineFallback !== null || secFallback !== null
         ? [
-            {
-              label: fallbackPrevLabel,
-              detailLabel: `NETPIE · ${fallbackPrevLabel}`,
-              value: headlineFallback,
-              missing: false,
-            },
             {
               label: "now",
               detailLabel: "NETPIE · Now",
               value: headlineFallback,
-              missing: false,
+              ...(secondary ? { secondaryValue: secFallback } : {}),
+              missing: headlineFallback === null,
             },
           ]
         : [];
 
-  const points = ensureMinimumTwoPoints(seedPoints, fallbackPrevLabel, "NETPIE Feed");
+  const validOnly = ensureValidPoints(seedPoints);
   return {
     headline,
     xLabel: "Time",
-    xTicks: pickTicks(points, maxTicks),
-    points,
+    xTicks: pickTicks(validOnly, maxTicks),
+    points: seedPoints,
   };
 }
 
@@ -506,6 +603,12 @@ function buildAggregatedFeedSeries(
   maxTicks: number,
   decimals: number,
   headlineFallback: number | null,
+  secondary?: {
+    points: FeedPoint[];
+    transform: (v: number) => number;
+    decimals?: number;
+    fallback?: number | null;
+  },
 ): MetricRangeDataset {
   const filtered = feedPoints.filter((pt) => pt.epochMs >= sinceMs);
   const buckets = new Map<string, { sum: number; count: number }>();
@@ -519,16 +622,39 @@ function buildAggregatedFeedSeries(
     }
   }
 
+  const secBuckets = new Map<string, { sum: number; count: number }>();
+  if (secondary) {
+    const secFiltered = secondary.points.filter((pt) => pt.epochMs >= sinceMs);
+    for (const pt of secFiltered) {
+      const parts = parseLocalTimeParts(undefined, pt.epochMs);
+      const k = keyFn(parts);
+      const prev = secBuckets.get(k) ?? { sum: 0, count: 0 };
+      const val = secondary.transform(pt.value);
+      if (Number.isFinite(val)) {
+        secBuckets.set(k, { sum: prev.sum + val, count: prev.count + 1 });
+      }
+    }
+  }
+
   const factor = 10 ** decimals;
-  const rawPoints: ChartPoint[] = Array.from(buckets.entries()).map(([label, agg]) => ({
-    label,
-    detailLabel: `${detailPrefix} · ${label}`,
-    value: Math.round((agg.sum / agg.count) * factor) / factor,
-    missing: false,
-  }));
+  const secFactor = 10 ** (secondary?.decimals ?? 0);
+  const allKeys = Array.from(new Set([...buckets.keys(), ...secBuckets.keys()]));
+  const rawPoints: ChartPoint[] = allKeys.map((label) => {
+    const agg = buckets.get(label);
+    const secAgg = secBuckets.get(label);
+    const primaryVal = agg ? Math.round((agg.sum / agg.count) * factor) / factor : null;
+    const secVal = secAgg ? Math.round((secAgg.sum / secAgg.count) * secFactor) / secFactor : null;
+    return {
+      label,
+      detailLabel: `${detailPrefix} · ${label}`,
+      value: primaryVal,
+      ...(secondary ? { secondaryValue: secVal } : {}),
+      missing: primaryVal === null,
+    };
+  });
 
   const latestFeedVal = filtered.length ? transform(filtered[filtered.length - 1].value) : null;
-  const points = ensureMinimumTwoPoints(rawPoints, fallbackPrevLabel, detailPrefix);
+  const points = ensureValidPoints(rawPoints);
 
   return {
     headline: headlineFallback ?? latestFeedVal,
@@ -542,6 +668,10 @@ function pickSleepFeedSeries(feedMap: FeedSeriesMap): {
   points: FeedPoint[];
   transform: (v: number) => number;
 } {
+  const aiConf = feedMap.get("ai_conf");
+  if (aiConf?.length) {
+    return { points: aiConf, transform: (v) => clamp(Math.round(v * 100), 0, 100) };
+  }
   const jerkMax = feedMap.get("bed_jerk_max_mg");
   if (jerkMax?.length) {
     return { points: jerkMax, transform: jerkMaxToPercent };
@@ -588,6 +718,7 @@ function buildDashboardFromNetpie(
   const aiLabel = aiStatus !== "N/A" ? aiStatus : `Rev #${envelope.rev ?? 0}`;
 
   const nowMs = Date.now();
+  const oneHourSinceMs = nowMs - ONE_HOUR_MS;
   const daySinceMs = nowMs - 24 * 3600_000;
   const weekSinceMs = nowMs - 7 * 24 * 3600_000;
   const monthSinceMs = nowMs - 30 * 24 * 3600_000;
@@ -599,24 +730,54 @@ function buildDashboardFromNetpie(
 
   const sleepHourFeed = pickSleepFeedSeries(hourFeed);
   const sleepMonthFeed = pickSleepFeedSeries(monthFeed);
-  const sleepHeadline = computeSleepActivityPercent(d);
+  const tofStdHourPoints = hourFeed.get("bed_tof_std_mm") ?? [];
+  const tofStdMonthPoints = monthFeed.get("bed_tof_std_mm") ?? [];
+  const tofStdTransform = (v: number) => Math.round(v);
+  const tofStdFallback = finiteOrNull(d.bed_tof_std_mm, (n) => Math.round(n));
+  const sleepHeadline =
+    finiteOrNull(d.ai_conf, (n) => clamp(Math.round(n * 100), 0, 100)) ??
+    computeSleepActivityPercent(d);
 
-  const sleepCount = sleepHourFeed.points.filter(
-    (pt) => sleepHourFeed.transform(pt.value) <= 25,
+  const sleepActivityFeed =
+    hourFeed.get("bed_jerk_max_mg") ??
+    hourFeed.get("bed_move_count") ??
+    hourFeed.get("bed_jerk_mg") ??
+    [];
+  const sleepActivityTransform = hourFeed.get("bed_jerk_max_mg")?.length
+    ? jerkMaxToPercent
+    : hourFeed.get("bed_move_count")?.length
+      ? (v: number) => clamp(Math.round((v / 250) * 100), 0, 100)
+      : (v: number) => clamp(Math.round(v / 10), 0, 100);
+  const sleepCount = sleepActivityFeed.filter(
+    (pt) => sleepActivityTransform(pt.value) <= 25,
   ).length;
   const totalSleepMin = sleepCount * 5;
   const summary = {
-    sleepOnsetLatencyMinutes: finiteOrNull(d.up_min, (n) => Math.round(n)),
+    upMinutes: finiteOrNull(d.up_min, (n) => Number(n.toFixed(1))),
     totalSleepTime:
       sleepCount > 0
         ? `${Math.floor(totalSleepMin / 60)}:${String(totalSleepMin % 60).padStart(2, "0")}`
         : null,
-    wakeAfterSleepOnsetMinutes:
-      finiteOrNull(d.wake_rel_min, (n) => Math.abs(Math.round(n))) ??
-      finiteOrNull(d.bed_age_s, (n) => Math.abs(Math.round(n))),
+    wakeRelMinutes: finiteOrNull(d.wake_rel_min, (n) => Number(n.toFixed(1))),
   };
 
-  const sleepRanges: Record<Range, SleepRangeDataset> = {
+  const sleepRanges: Record<Range, SleepRangeDataset> & { OneHour: SleepRangeDataset } = {
+    OneHour: {
+      ...buildHourSeriesFromFeed(
+        sleepHourFeed.points.filter((pt) => pt.epochMs >= oneHourSinceMs),
+        sleepHourFeed.transform,
+        sleepHeadline,
+        prevMinuteFallback,
+        4,
+        aiLabel,
+        {
+          points: tofStdHourPoints.filter((pt) => pt.epochMs >= oneHourSinceMs),
+          transform: tofStdTransform,
+          fallback: tofStdFallback,
+        },
+      ),
+      summary,
+    },
     Hour: {
       ...buildHourSeriesFromFeed(
         sleepHourFeed.points,
@@ -625,6 +786,11 @@ function buildDashboardFromNetpie(
         prevMinuteFallback,
         5,
         aiLabel,
+        {
+          points: tofStdHourPoints,
+          transform: tofStdTransform,
+          fallback: tofStdFallback,
+        },
       ),
       summary,
     },
@@ -640,6 +806,12 @@ function buildDashboardFromNetpie(
         6,
         0,
         sleepHeadline,
+        {
+          points: tofStdMonthPoints,
+          transform: tofStdTransform,
+          decimals: 0,
+          fallback: tofStdFallback,
+        },
       ),
       summary,
     },
@@ -655,6 +827,12 @@ function buildDashboardFromNetpie(
         7,
         0,
         sleepHeadline,
+        {
+          points: tofStdMonthPoints,
+          transform: tofStdTransform,
+          decimals: 0,
+          fallback: tofStdFallback,
+        },
       ),
       summary,
     },
@@ -670,6 +848,12 @@ function buildDashboardFromNetpie(
         6,
         0,
         sleepHeadline,
+        {
+          points: tofStdMonthPoints,
+          transform: tofStdTransform,
+          decimals: 0,
+          fallback: tofStdFallback,
+        },
       ),
       summary,
     },
@@ -681,7 +865,7 @@ function buildDashboardFromNetpie(
     decimals: number,
     headlineFallback: number | null,
   ): Record<Range, MetricRangeDataset> {
-    const hourPoints = hourFeed.get(attr) ?? [];
+    const hourPoints = (hourFeed.get(attr) ?? []).filter((pt) => pt.epochMs >= oneHourSinceMs);
     const monthPoints = monthFeed.get(attr) ?? [];
     return {
       Hour: buildHourSeriesFromFeed(
@@ -772,6 +956,10 @@ function buildDashboardFromNetpie(
         finiteOrNull(d.lock_duration_min, (n) => Math.round(n)) ??
         finiteOrNull(d.up_min, (n) => Math.round(n)),
       lockStatus: resolveLockStatus(d),
+      phoneInserted:
+        typeof d.phoneInserted === "boolean" || typeof d.phoneInserted === "number"
+          ? Boolean(d.phoneInserted)
+          : null,
       connected,
       connectionLabel,
     },
@@ -792,46 +980,132 @@ const FEED_ATTRS = [
   "bed_jerk_max_mg",
   "bed_move_count",
   "bed_jerk_mg",
+  "ai_conf",
+  "bed_tof_std_mm",
 ];
 
-function appendShadowToHourSeries(
-  hourFeed: FeedSeriesMap,
-  shadowEnvelope: NetpieShadowEnvelope,
-  nowMs: number,
-  isNewPoint: boolean,
-): FeedSeriesMap {
-  const d = shadowEnvelope.data ?? {};
-  const cutoffMs = nowMs - TWELVE_HOURS_MS;
-  const rawTs = shadowEnvelope.modified ?? shadowEnvelope.timestamp;
-  const pointMs =
-    typeof rawTs === "number" && Number.isFinite(rawTs) && rawTs > cutoffMs ? rawTs : nowMs;
-  const next = new Map<string, FeedPoint[]>();
+const LOCAL_CAPTURE_ATTRS = [...FEED_ATTRS];
 
-  const shadowValues: Record<string, number | null> = {
+function extractShadowAttrValues(d: NetpieShadowData): Record<string, number | null> {
+  return {
     tempCelsius: finiteOrNull(d.tempCelsius),
     humidityPercent: finiteOrNull(d.humidityPercent),
     lightIntensity: finiteOrNull(d.lightIntensity),
     bed_jerk_max_mg: finiteOrNull(d.bed_jerk_max_mg),
     bed_move_count: finiteOrNull(d.bed_move_count),
     bed_jerk_mg: finiteOrNull(d.bed_jerk_mg),
+    ai_conf: finiteOrNull(d.ai_conf),
+    bed_tof_std_mm: finiteOrNull(d.bed_tof_std_mm),
   };
+}
 
-  for (const attr of FEED_ATTRS) {
-    const existing = (hourFeed.get(attr) ?? []).filter((pt) => pt.epochMs >= cutoffMs);
+function appendShadowToSeries(
+  sourceFeed: FeedSeriesMap,
+  shadowEnvelope: NetpieShadowEnvelope,
+  nowMs: number,
+  options: {
+    attrs: string[];
+    windowMs: number;
+    maxPoints: number;
+    isNewPoint: boolean;
+    allowHeartbeatSample?: boolean;
+  },
+): FeedSeriesMap {
+  const d = shadowEnvelope.data ?? {};
+  const cutoffMs = nowMs - options.windowMs;
+  const rawTs = shadowEnvelope.modified ?? shadowEnvelope.timestamp;
+  const shadowMs =
+    typeof rawTs === "number" && Number.isFinite(rawTs) && rawTs > cutoffMs ? rawTs : nowMs;
+  const next = new Map<string, FeedPoint[]>();
+  const shadowValues = extractShadowAttrValues(d);
+
+  for (const attr of options.attrs) {
+    const existing = (sourceFeed.get(attr) ?? []).filter((pt) => pt.epochMs >= cutoffMs);
     const val = shadowValues[attr] ?? null;
     const last = existing[existing.length - 1];
-    const shouldAppend =
-      isNewPoint &&
+    const hasNewShadow =
+      options.isNewPoint &&
       val !== null &&
-      (!last || pointMs > last.epochMs || (pointMs === last.epochMs && last.value !== val));
-    const updated = shouldAppend
-      ? appendLivePoint(existing, last && pointMs <= last.epochMs ? nowMs : pointMs, val, cutoffMs)
-      : existing;
-    if (updated.length) {
-      next.set(attr, updated);
+      (!last || shadowMs > last.epochMs || (shadowMs === last.epochMs && last.value !== val));
+    const hasHeartbeat =
+      Boolean(options.allowHeartbeatSample) &&
+      val !== null &&
+      (!last || nowMs - last.epochMs >= 5000);
+
+    if (hasNewShadow || hasHeartbeat) {
+      const targetTs = !last
+        ? shadowMs
+        : shadowMs > last.epochMs
+          ? shadowMs
+          : nowMs > last.epochMs
+            ? nowMs
+            : last.epochMs + 1000;
+      const updated = [...existing, { epochMs: targetTs, value: val }].slice(-options.maxPoints);
+      if (updated.length) {
+        next.set(attr, updated);
+      }
+    } else if (existing.length) {
+      next.set(attr, existing);
     }
   }
   return next;
+}
+
+function sliceSeriesByCutoff(source: FeedSeriesMap, cutoffMs: number): FeedSeriesMap {
+  const sliced: FeedSeriesMap = new Map();
+  for (const [attr, pts] of source.entries()) {
+    const filtered = pts.filter((pt) => pt.epochMs >= cutoffMs).slice(-MAX_HOUR_POINTS);
+    if (filtered.length) {
+      sliced.set(attr, filtered);
+    }
+  }
+  return sliced;
+}
+
+function captureShadowLocally(
+  clientId: string,
+  shadowEnvelope: NetpieShadowEnvelope,
+  nowMs: number,
+  allowHeartbeatSample: boolean,
+): FeedSeriesMap {
+  const cached = loadLocalCaptureCache(clientId);
+  const rev = Number(shadowEnvelope.rev ?? 0);
+  const isNewRev = rev !== cached.lastRev || cached.updatedAtMs === 0;
+  const updated = appendShadowToSeries(recordToSeriesMap(cached.series), shadowEnvelope, nowMs, {
+    attrs: LOCAL_CAPTURE_ATTRS,
+    windowMs: THIRTY_DAYS_MS,
+    maxPoints: MAX_DB_RECORDS,
+    isNewPoint: isNewRev || Boolean(shadowEnvelope.modified),
+    allowHeartbeatSample,
+  });
+  saveLocalCaptureCache(clientId, {
+    updatedAtMs: nowMs,
+    lastRev: rev || cached.lastRev,
+    series: seriesMapToRecord(updated),
+  });
+  return updated;
+}
+
+export async function verifyNetpieFeedAccess(
+  netpie: NetpieConfig,
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; error?: string; usingAccessToken: boolean }> {
+  const usingAccessToken = Boolean(netpie.feedAccessToken?.trim());
+  try {
+    await queryNetpieFeed(
+      netpie,
+      ["tempCelsius"],
+      { startRelative: { value: 1, unit: "hours" }, limit: 1 },
+      signal,
+    );
+    return { ok: true, usingAccessToken };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Failed to query NETPIE Feed Data API.",
+      usingAccessToken,
+    };
+  }
 }
 
 export async function fetchNetpieSnapshot(
@@ -840,32 +1114,63 @@ export async function fetchNetpieSnapshot(
   signal?: AbortSignal,
 ): Promise<DashboardData> {
   const nowMs = Date.now();
-  const cached = loadSessionCache(netpie.clientId);
+  const useRealFeed = netpie.useRealFeed !== false;
 
-  if (appendStreamTick && cached) {
+  if (!useRealFeed) {
+    const [shadowEnvelope, statusEnvelope] = await Promise.all([
+      netpieGet<NetpieShadowEnvelope>("/shadow/data", netpie, signal),
+      netpieGet<NetpieDeviceStatusEnvelope>("/status", netpie, signal).catch(() => null),
+    ]);
+    const localSeries = captureShadowLocally(
+      netpie.clientId,
+      shadowEnvelope,
+      nowMs,
+      appendStreamTick,
+    );
+    const hourFeed = sliceSeriesByCutoff(localSeries, nowMs - TWELVE_HOURS_MS);
+    return buildDashboardFromNetpie(shadowEnvelope, statusEnvelope, hourFeed, localSeries);
+  }
+
+  const cached = loadSessionCache(netpie.clientId);
+  const feedTokenHash = netpie.feedAccessToken?.trim() || "";
+
+  if (appendStreamTick && cached && cached.feedTokenHash === feedTokenHash) {
     const [shadowEnvelope, statusEnvelope] = await Promise.all([
       netpieGet<NetpieShadowEnvelope>("/shadow/data", netpie, signal),
       netpieGet<NetpieDeviceStatusEnvelope>("/status", netpie, signal).catch(() => null),
     ]);
     const rev = Number(shadowEnvelope.rev ?? 0);
     const isNewRev = rev !== cached.lastRev;
-    const hourFeed = appendShadowToHourSeries(
-      recordToSeriesMap(cached.hourSeries),
+    captureShadowLocally(netpie.clientId, shadowEnvelope, nowMs, true);
+    const hourFeed = appendShadowToSeries(recordToSeriesMap(cached.hourSeries), shadowEnvelope, nowMs, {
+      attrs: FEED_ATTRS,
+      windowMs: TWELVE_HOURS_MS,
+      maxPoints: MAX_HOUR_POINTS,
+      isNewPoint: isNewRev || Boolean(shadowEnvelope.modified),
+      allowHeartbeatSample: true,
+    });
+    const monthFeed = appendShadowToSeries(
+      recordToSeriesMap(cached.monthSeries),
       shadowEnvelope,
       nowMs,
-      isNewRev || Boolean(shadowEnvelope.modified),
+      {
+        attrs: FEED_ATTRS,
+        windowMs: THIRTY_DAYS_MS,
+        maxPoints: MAX_DB_RECORDS,
+        isNewPoint: isNewRev || Boolean(shadowEnvelope.modified),
+      },
     );
-    const monthFeed = recordToSeriesMap(cached.monthSeries);
     saveSessionCache(netpie.clientId, {
       seededAtMs: cached.seededAtMs,
       lastRev: rev || cached.lastRev,
+      feedTokenHash,
       hourSeries: seriesMapToRecord(hourFeed),
-      monthSeries: cached.monthSeries,
+      monthSeries: seriesMapToRecord(monthFeed),
     });
     return buildDashboardFromNetpie(shadowEnvelope, statusEnvelope, hourFeed, monthFeed);
   }
 
-  const [shadowEnvelope, statusEnvelope, rawHourFeed, monthFeed] = await Promise.all([
+  const [shadowEnvelope, statusEnvelope, rawHourFeed, rawMonthFeed] = await Promise.all([
     netpieGet<NetpieShadowEnvelope>("/shadow/data", netpie, signal),
     netpieGet<NetpieDeviceStatusEnvelope>("/status", netpie, signal).catch(() => null),
     queryNetpieFeed(
@@ -882,10 +1187,23 @@ export async function fetchNetpieSnapshot(
     ).catch((): FeedSeriesMap => new Map()),
   ]);
 
-  const hourFeed = appendShadowToHourSeries(rawHourFeed, shadowEnvelope, nowMs, true);
+  captureShadowLocally(netpie.clientId, shadowEnvelope, nowMs, false);
+  const hourFeed = appendShadowToSeries(rawHourFeed, shadowEnvelope, nowMs, {
+    attrs: FEED_ATTRS,
+    windowMs: TWELVE_HOURS_MS,
+    maxPoints: MAX_HOUR_POINTS,
+    isNewPoint: true,
+  });
+  const monthFeed = appendShadowToSeries(rawMonthFeed, shadowEnvelope, nowMs, {
+    attrs: FEED_ATTRS,
+    windowMs: THIRTY_DAYS_MS,
+    maxPoints: MAX_DB_RECORDS,
+    isNewPoint: true,
+  });
   saveSessionCache(netpie.clientId, {
     seededAtMs: nowMs,
     lastRev: Number(shadowEnvelope.rev ?? 0),
+    feedTokenHash,
     hourSeries: seriesMapToRecord(hourFeed),
     monthSeries: seriesMapToRecord(monthFeed),
   });
@@ -933,16 +1251,23 @@ export async function fetchNetpieDatabaseData(
   signal?: AbortSignal,
 ): Promise<DatabaseData> {
   const nowMs = Date.now();
-  const [shadowEnvelope, statusEnvelope, feedMap] = await Promise.all([
+  const useRealFeed = netpie.useRealFeed !== false;
+  const [shadowEnvelope, statusEnvelope, remoteFeedMap] = await Promise.all([
     netpieGet<NetpieShadowEnvelope>("/shadow/data", netpie, signal),
     netpieGet<NetpieDeviceStatusEnvelope>("/status", netpie, signal).catch(() => null),
-    queryNetpieFeed(
-      netpie,
-      ["tempCelsius", "lightIntensity", "humidityPercent", "bed_jerk_max_mg", "ai_conf"],
-      { startAbsolute: NETPIE_EPOCH_START_MS, endAbsolute: nowMs, limit: MAX_DB_RECORDS },
-      signal,
-    ).catch((): FeedSeriesMap => new Map()),
+    useRealFeed
+      ? queryNetpieFeed(
+          netpie,
+          ["tempCelsius", "lightIntensity", "humidityPercent", "bed_jerk_max_mg", "ai_conf"],
+          { startAbsolute: NETPIE_EPOCH_START_MS, endAbsolute: nowMs, limit: MAX_DB_RECORDS },
+          signal,
+        ).catch((): FeedSeriesMap => new Map())
+      : Promise.resolve<FeedSeriesMap>(new Map()),
   ]);
+
+  const feedMap = useRealFeed
+    ? remoteFeedMap
+    : captureShadowLocally(netpie.clientId, shadowEnvelope, nowMs, false);
 
   const byEpoch = new Map<
     number,

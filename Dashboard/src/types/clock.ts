@@ -1,5 +1,6 @@
 export type Page = "dashboard" | "device" | "database";
 export type Range = "Hour" | "Day" | "Week" | "Month";
+export type SleepRange = "OneHour" | Range;
 export type SensorKey = "Temperature" | "Humidity" | "Luminosity";
 export type MetricKey = "Sleep Activity" | SensorKey;
 export type DataMode = "netpie" | "dev" | "api";
@@ -8,6 +9,8 @@ export interface NetpieConfig {
   clientId: string;
   token: string;
   secret: string;
+  feedAccessToken?: string;
+  useRealFeed?: boolean;
 }
 
 export interface DataSourceConfig {
@@ -24,13 +27,16 @@ export interface ChartPoint {
   label: string;
   detailLabel?: string;
   value: number | null;
+  secondaryValue?: number | null;
   missing?: boolean;
 }
 
 export interface SleepSummaryMetrics {
-  sleepOnsetLatencyMinutes: number | null;
+  upMinutes: number | null;
   totalSleepTime: string | null;
-  wakeAfterSleepOnsetMinutes: number | null;
+  wakeRelMinutes: number | null;
+  sleepOnsetLatencyMinutes?: number | null;
+  wakeAfterSleepOnsetMinutes?: number | null;
 }
 
 export interface MetricRangeDataset {
@@ -49,6 +55,7 @@ export interface AlarmStatusData {
   alarmTime: string;
   lockDurationMinutes: number | null;
   lockStatus: string;
+  phoneInserted?: boolean | null;
   connected: boolean;
   connectionLabel?: string;
 }
@@ -57,7 +64,7 @@ export interface SleepActivityData {
   title: string;
   unit: string;
   status?: string;
-  ranges: Record<Range, SleepRangeDataset>;
+  ranges: Record<Range, SleepRangeDataset> & { OneHour?: SleepRangeDataset };
 }
 
 export interface SensorMetricData {

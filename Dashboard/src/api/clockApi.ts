@@ -20,7 +20,9 @@ import {
   fetchNetpieSnapshot,
 } from "./netpieClient";
 
-const STORAGE_KEY = "clock.dataSourceConfig.v3";
+const STORAGE_KEY = "clock.dataSourceConfig.v4";
+const LEGACY_STORAGE_KEY = "clock.dataSourceConfig.v3";
+const DEFAULT_FEED_INTERVAL_MS = 10000;
 const RANGES: Range[] = ["Hour", "Day", "Week", "Month"];
 const SENSOR_KEYS: SensorKey[] = ["Temperature", "Humidity", "Luminosity"];
 
@@ -46,17 +48,27 @@ export function getDefaultDataSourceConfig(): DataSourceConfig {
     streamUrl: (import.meta.env.VITE_STREAM_URL as string | undefined)?.trim() || "",
     feedEnabled: (import.meta.env.VITE_FEED_ENABLED as string | undefined) !== "false",
     feedIntervalMs:
-      Number.isFinite(envInterval) && envInterval >= 1000 ? Math.round(envInterval) : 2500,
+      Number.isFinite(envInterval) && envInterval >= 1000
+        ? Math.round(envInterval)
+        : DEFAULT_FEED_INTERVAL_MS,
   };
 }
 
 export function loadDataSourceConfig(): DataSourceConfig {
   const defaults = getDefaultDataSourceConfig();
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const rawV4 = window.localStorage.getItem(STORAGE_KEY);
+    const rawLegacy = rawV4 ? null : window.localStorage.getItem(LEGACY_STORAGE_KEY);
+    const raw = rawV4 ?? rawLegacy;
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<DataSourceConfig>;
     const interval = Number(parsed.feedIntervalMs);
+    const migratedInterval =
+      rawLegacy && interval === 2500
+        ? defaults.feedIntervalMs
+        : Number.isFinite(interval) && interval >= 400
+          ? Math.round(interval)
+          : defaults.feedIntervalMs;
     return {
       mode:
         parsed.mode === "netpie" || parsed.mode === "api" || parsed.mode === "dev"
@@ -66,16 +78,19 @@ export function loadDataSourceConfig(): DataSourceConfig {
         clientId: parsed.netpie?.clientId?.trim() || defaults.netpie.clientId,
         token: parsed.netpie?.token?.trim() || defaults.netpie.token,
         secret: parsed.netpie?.secret?.trim() || defaults.netpie.secret,
+        feedAccessToken:
+          parsed.netpie?.feedAccessToken?.trim() || defaults.netpie.feedAccessToken || "",
+        useRealFeed:
+          typeof parsed.netpie?.useRealFeed === "boolean"
+            ? parsed.netpie.useRealFeed
+            : (defaults.netpie.useRealFeed ?? true),
       },
       mockBasePath: parsed.mockBasePath?.trim() || defaults.mockBasePath,
       apiBaseUrl: parsed.apiBaseUrl?.trim() || defaults.apiBaseUrl,
       streamUrl: parsed.streamUrl?.trim() ?? defaults.streamUrl,
       feedEnabled:
         typeof parsed.feedEnabled === "boolean" ? parsed.feedEnabled : defaults.feedEnabled,
-      feedIntervalMs:
-        Number.isFinite(interval) && interval >= 400
-          ? Math.round(interval)
-          : defaults.feedIntervalMs,
+      feedIntervalMs: migratedInterval,
     };
   } catch {
     return defaults;
@@ -96,9 +111,12 @@ export function resolveEndpointUrl(
   query?: Record<string, string | number | undefined>,
 ): string {
   if (config.mode === "netpie") {
-    return resource === "device"
-      ? "https://api.netpie.io/v2/device/status + /shadow/data"
-      : "https://api.netpie.io/v2/device/shadow/data";
+    if (resource === "device") {
+      return "https://api.netpie.io/v2/device/status + /shadow/data";
+    }
+    return config.netpie.useRealFeed !== false
+      ? "https://api.netpie.io/v2/device/shadow/data + /v2/feed/api/v1/datapoints/query"
+      : "https://api.netpie.io/v2/device/shadow/data (Local Captured Live Data)";
   }
 
   if (config.mode === "dev") {
@@ -184,10 +202,12 @@ function normalizeRangeDataset(
 ): MetricRangeDataset {
   const points: ChartPoint[] = (raw?.points ?? []).map((pt) => {
     const num = toNullableNumber(pt.value);
+    const sec = pt.secondaryValue !== undefined ? toNullableNumber(pt.secondaryValue) : undefined;
     return {
       label: String(pt.label),
       detailLabel: pt.detailLabel ? String(pt.detailLabel) : String(pt.label),
       value: num,
+      ...(sec !== undefined ? { secondaryValue: sec } : {}),
       missing: Boolean(pt.missing) || num === null,
     };
   });
@@ -221,17 +241,32 @@ function normalizeSleepRangeDataset(
   return {
     ...base,
     summary: {
-      sleepOnsetLatencyMinutes: toNullableNumber(raw?.summary?.sleepOnsetLatencyMinutes),
+      upMinutes: toNullableNumber(
+        raw?.summary?.upMinutes ?? raw?.summary?.sleepOnsetLatencyMinutes,
+      ),
       totalSleepTime,
-      wakeAfterSleepOnsetMinutes: toNullableNumber(raw?.summary?.wakeAfterSleepOnsetMinutes),
+      wakeRelMinutes: toNullableNumber(
+        raw?.summary?.wakeRelMinutes ?? raw?.summary?.wakeAfterSleepOnsetMinutes,
+      ),
     },
   };
 }
 
 export function normalizeDashboardPayload(raw: DashboardData): DashboardData {
-  const sleepRanges = {} as Record<Range, SleepRangeDataset>;
+  const sleepRanges = {} as Record<Range, SleepRangeDataset> & { OneHour?: SleepRangeDataset };
   for (const range of RANGES) {
     sleepRanges[range] = normalizeSleepRangeDataset(raw.sleepActivity?.ranges?.[range], range);
+  }
+  if (raw.sleepActivity?.ranges?.OneHour) {
+    sleepRanges.OneHour = normalizeSleepRangeDataset(raw.sleepActivity.ranges.OneHour, "Hour");
+  } else {
+    const hourDataset = sleepRanges.Hour;
+    const recentPoints = hourDataset.points.slice(-5);
+    sleepRanges.OneHour = {
+      ...hourDataset,
+      xTicks: deriveXTicks(recentPoints, 5),
+      points: recentPoints,
+    };
   }
 
   const sensors = {} as Record<SensorKey, DashboardData["sensors"][SensorKey]>;
@@ -248,12 +283,21 @@ export function normalizeDashboardPayload(raw: DashboardData): DashboardData {
     };
   }
 
+  const rawPhoneInserted = raw.alarm?.phoneInserted as boolean | number | null | undefined;
+  const phoneInserted =
+    typeof rawPhoneInserted === "boolean"
+      ? rawPhoneInserted
+      : typeof rawPhoneInserted === "number"
+        ? Boolean(rawPhoneInserted)
+        : null;
+
   return {
     alarm: {
       currentTime: normalizeLabelText(raw.alarm?.currentTime, "--:--"),
       alarmTime: normalizeLabelText(raw.alarm?.alarmTime, "N/A"),
       lockDurationMinutes: toNullableNumber(raw.alarm?.lockDurationMinutes),
       lockStatus: normalizeLabelText(raw.alarm?.lockStatus, "N/A"),
+      phoneInserted,
       connected: Boolean(raw.alarm?.connected),
       connectionLabel: raw.alarm?.connectionLabel,
     },

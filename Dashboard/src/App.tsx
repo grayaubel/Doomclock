@@ -71,6 +71,23 @@ export default function App() {
     showNotice(`Switched to Dev mode (${nextConfig.mockBasePath})`);
   }
 
+  function handleToggleNetpieFeedMode(useRealFeed: boolean) {
+    const nextConfig: DataSourceConfig = {
+      ...dataSource,
+      netpie: {
+        ...dataSource.netpie,
+        useRealFeed,
+      },
+    };
+    saveDataSourceConfig(nextConfig);
+    setDataSource(nextConfig);
+    showNotice(
+      useRealFeed
+        ? "Using NETPIE Real Feed Data (historical)"
+        : "Using Local Captured Live Data",
+    );
+  }
+
   return (
     <div className="app-shell">
       <Sidebar
@@ -78,7 +95,6 @@ export default function App() {
         configOpen={configModalOpen}
         onNavigate={go}
         onOpenDataSource={() => setConfigModalOpen(true)}
-        onNotice={showNotice}
       />
       <main className="main-content">
         {page === "dashboard" && (
@@ -86,6 +102,7 @@ export default function App() {
             dataSource={dataSource}
             onOpenDataSource={() => setConfigModalOpen(true)}
             onSwitchToDev={handleFallbackToDevMode}
+            onToggleNetpieFeedMode={handleToggleNetpieFeedMode}
           />
         )}
         {page === "device" && (
@@ -93,6 +110,7 @@ export default function App() {
             dataSource={dataSource}
             onOpenDataSource={() => setConfigModalOpen(true)}
             onSwitchToDev={handleFallbackToDevMode}
+            onToggleNetpieFeedMode={handleToggleNetpieFeedMode}
             onNotice={showNotice}
           />
         )}
@@ -101,6 +119,7 @@ export default function App() {
             dataSource={dataSource}
             onOpenDataSource={() => setConfigModalOpen(true)}
             onSwitchToDev={handleFallbackToDevMode}
+            onToggleNetpieFeedMode={handleToggleNetpieFeedMode}
             onNotice={showNotice}
           />
         )}

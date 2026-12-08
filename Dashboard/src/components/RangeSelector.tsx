@@ -1,25 +1,40 @@
 import { useState } from "react";
-import type { Range } from "../types/clock";
+import type { Range, SleepRange } from "../types/clock";
 import { DateRangeModal } from "./AppModal";
 import { TabIcon } from "./TabIcon";
 
-export function RangeSelector({
+export function RangeSelector<T extends SleepRange = Range>({
   value,
   onChange,
   sleep = false,
+  includeOneHour = false,
 }: {
-  value: Range;
-  onChange: (value: Range) => void;
+  value: T;
+  onChange: (value: T) => void;
   sleep?: boolean;
+  includeOneHour?: boolean;
 }) {
   const [customSelected, setCustomSelected] = useState(false);
   const [dateModalOpen, setDateModalOpen] = useState(false);
   const [customDates, setCustomDates] = useState<{ start: string; end: string } | null>(null);
-  const options: Range[] = sleep ? ["Hour", "Day", "Week", "Month"] : ["Hour", "Day", "Week"];
+  const options = (
+    sleep
+      ? includeOneHour
+        ? ["OneHour", "Hour", "Day", "Week", "Month"]
+        : ["Hour", "Day", "Week", "Month"]
+      : ["Hour", "Day", "Week"]
+  ) as T[];
+
+  function optionLabel(option: T): string {
+    if (option === "OneHour") return "1 Hour";
+    if (sleep && option === "Hour") return "12 Hour";
+    return option;
+  }
+
   return (
     <>
       <div className="range-selector">
-        {options.map((option, index) => (
+        {options.map((option) => (
           <button
             key={option}
             className={!customSelected && value === option ? "selected" : ""}
@@ -28,7 +43,7 @@ export function RangeSelector({
               onChange(option);
             }}
           >
-            {sleep && index === 0 ? "12 Hour" : option}
+            {optionLabel(option)}
           </button>
         ))}
         <button
@@ -53,15 +68,15 @@ export function RangeSelector({
             setCustomDates({ start, end });
             setCustomSelected(true);
             setDateModalOpen(false);
-            onChange(
+            const mapped: Range =
               durationDays <= 1
                 ? "Hour"
                 : durationDays <= 7
                   ? "Day"
                   : durationDays <= 31
                     ? "Week"
-                    : "Month",
-            );
+                    : "Month";
+            onChange(mapped as T);
           }}
         />
       )}

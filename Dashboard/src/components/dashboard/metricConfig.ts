@@ -18,7 +18,7 @@ export const metricConfigs: Record<MetricKey, MetricChartConfig> = {
     fillStart: "#4844c9",
     fillEnd: "#242173",
     unit: "%",
-    yLabel: "Activity",
+    yLabel: "AI Conf (%)",
     domain: [0, 100],
     yTicks: [0, 50, 100],
     formatTick: (tick) => `${tick}%`,

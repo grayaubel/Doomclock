@@ -10,11 +10,13 @@ export function DevicePage({
   dataSource,
   onOpenDataSource,
   onSwitchToDev,
+  onToggleNetpieFeedMode,
   onNotice,
 }: {
   dataSource: DataSourceConfig;
   onOpenDataSource: () => void;
   onSwitchToDev: () => void;
+  onToggleNetpieFeedMode: (useRealFeed: boolean) => void;
   onNotice: (message: string) => void;
 }) {
   const [device, setDevice] = useState<DeviceData | null>(null);
@@ -55,7 +57,12 @@ export function DevicePage({
 
   return (
     <section>
-      <PageHeader title="Device" dataSource={dataSource} onOpenDataSource={onOpenDataSource} />
+      <PageHeader
+        title="Device"
+        dataSource={dataSource}
+        onOpenDataSource={onOpenDataSource}
+        onToggleNetpieFeedMode={onToggleNetpieFeedMode}
+      />
       {error ? (
         <DataErrorState
           error={error}

@@ -115,6 +115,21 @@ export function applyExternalFeedTick(
   const nextSleepRanges = { ...current.sleepActivity.ranges };
   if (tick.sleepActivity !== undefined) {
     const sleepVal = clamp(Math.round(tick.sleepActivity), 0, 100);
+    const updatedOneHour = current.sleepActivity.ranges.OneHour
+      ? rollTimeWindow(
+          current.sleepActivity.ranges.OneHour,
+          sleepVal,
+          15,
+          "Last Hour",
+          5,
+        )
+      : undefined;
+    if (updatedOneHour && current.sleepActivity.ranges.OneHour) {
+      nextSleepRanges.OneHour = {
+        ...updatedOneHour,
+        summary: current.sleepActivity.ranges.OneHour.summary,
+      };
+    }
     const updatedHour = rollTimeWindow(
       current.sleepActivity.ranges.Hour,
       sleepVal,
@@ -203,17 +218,27 @@ export function generateNextMockTick(current: DashboardData, stepIndex: number):
 
   // Keep Sleep Summary subtly responsive to the live sleep window
   const prevSummary = updated.sleepActivity.ranges.Hour.summary;
+  const nextUpMinutes = clamp(
+    Math.round((prevSummary.upMinutes ?? 14) + (nextSleep < 20 ? -0.2 : 0.4)),
+    0,
+    30,
+  );
   const nextHourSleep: SleepRangeDataset = {
     ...updated.sleepActivity.ranges.Hour,
     summary: {
       ...prevSummary,
-      wakeAfterSleepOnsetMinutes: clamp(
-        Math.round((prevSummary.wakeAfterSleepOnsetMinutes ?? 14) + (nextSleep < 20 ? 0.4 : -0.2)),
-        8,
-        28,
-      ),
+      upMinutes: nextUpMinutes,
     },
   };
+  const nextOneHourSleep: SleepRangeDataset | undefined = updated.sleepActivity.ranges.OneHour
+    ? {
+        ...updated.sleepActivity.ranges.OneHour,
+        summary: {
+          ...updated.sleepActivity.ranges.OneHour.summary,
+          upMinutes: nextUpMinutes,
+        },
+      }
+    : undefined;
 
   return {
     ...updated,
@@ -221,6 +246,7 @@ export function generateNextMockTick(current: DashboardData, stepIndex: number):
       ...updated.sleepActivity,
       ranges: {
         ...updated.sleepActivity.ranges,
+        ...(nextOneHourSleep ? { OneHour: nextOneHourSleep } : {}),
         Hour: nextHourSleep,
       },
     },
